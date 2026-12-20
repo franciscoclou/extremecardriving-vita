@@ -17,7 +17,7 @@
 #define ECD_LOG_HOST "255.255.255.255"   /* overridden by -DECD_LOG_HOST in CMake */
 #endif
 #ifndef ECD_LOG_PORT
-#define ECD_LOG_PORT 18195
+#define ECD_LOG_PORT 18194
 #endif
 
 #define NET_HEAP_SIZE (1 * 1024 * 1024)

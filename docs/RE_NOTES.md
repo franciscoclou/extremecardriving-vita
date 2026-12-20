@@ -110,6 +110,19 @@ After it, `so_imports.py`: libmono 0 missing; libmain 40 and libunity 42
 Android NDK (input queue, looper, sensors, native window), libunity 104
 GL/EGL.
 
+### First Vita run (2026-12-20, real PS Vita, fw 3.65, kubridge 0.3.1_hotfix)
+
+From `ux0:data/ecds/debug.log` (times in ms since boot):
+
+- free at boot: user 162 MB, cdram 112 MB, phycont 26 MB (192 MB newlib heap already taken)
+- Mono RWX arena: 48 MB tier allocated and made RWX at 0x8db00000
+- libmono 3.9 MB @ 0x90c10000, 0 unresolved; patch at +0x113104 applied;
+  GC GOT check passed (ack_sem = base+0x3d204c, stop_count = base+0x3d2040)
+- libmain 32 KB, 40 unresolved (NDK); libunity 12 MB @ 0x91110000, 144 unresolved
+- user memory left after loading: 92 MB
+- all constructors (1 + 1 + 237) ran without a fault, in 3 ms
+- whole boot to the dialog: 2.2 s, most of it reading libunity (0.9 s)
+
 ## Game side (C#)
 
 `assets/bin/Data/Managed/`: Assembly-CSharp (+firstpass), UnityScript,

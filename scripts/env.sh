@@ -5,9 +5,10 @@
 
 # --- debug log -------------------------------------------------------------
 # The loader sends UDP log packets here. Set PC_IP to your PC's address.
-# 18195, not Vector/SF2's 18194, so both projects' log.sh can run at once.
+# 18194, as SF2 and Vector: the only port the Hyper-V firewall rule for
+# WSL lets in (2026-12-20). Do not run two projects' log.sh at once.
 PC_IP="${PC_IP:-255.255.255.255}"
-LOG_PORT="${LOG_PORT:-18195}"
+LOG_PORT="${LOG_PORT:-18194}"
 
 # --- paths -----------------------------------------------------------------
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

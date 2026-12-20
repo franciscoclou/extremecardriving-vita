@@ -19,7 +19,7 @@ set(VITA_VERSION   "00.01")
 
 # --- tunables --------------------------------------------------------------
 set(ECD_LOG_HOST "255.255.255.255" CACHE STRING "PC IP that receives debug logs")
-set(ECD_LOG_PORT "18195"         CACHE STRING "UDP port for debug logs")
+set(ECD_LOG_PORT "18194"         CACHE STRING "UDP port for debug logs")
 option(ECD_VERBOSE_LOG "Compile in per-frame LOGV() output" OFF)
 option(ECD_RELEASE "Public build: log to the memory card only, no network" OFF)
 
