@@ -22,6 +22,7 @@ set(ECD_LOG_HOST "255.255.255.255" CACHE STRING "PC IP that receives debug logs"
 set(ECD_LOG_PORT "18194"         CACHE STRING "UDP port for debug logs")
 option(ECD_VERBOSE_LOG "Compile in per-frame LOGV() output" OFF)
 option(ECD_RELEASE "Public build: log to the memory card only, no network" OFF)
+option(ECD_MONO_SMOKE "Initialise Mono ourselves and self-test it (milestone 2) instead of starting Unity" ON)
 
 set(CMAKE_C_STANDARD 99)
 add_compile_options(
@@ -42,6 +43,9 @@ if(ECD_VERBOSE_LOG)
 endif()
 if(ECD_RELEASE)
   add_compile_definitions(ECD_RELEASE=1)
+endif()
+if(ECD_MONO_SMOKE)
+  add_compile_definitions(ECD_MONO_SMOKE=1)
 endif()
 
 include_directories(src)

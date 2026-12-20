@@ -6,15 +6,18 @@
  * reimplementations (src/android/). The game's C# (Assembly-CSharp.dll)
  * runs on that libmono, unmodified.
  *
- * Milestone 1 (now): with the bionic libc/pthread/libm layer in
- * src/android/ (from the Bladeslinger port), load, relocate and resolve
- * the three libraries, patch libmono, and run their constructors. No JNI
- * entry point is called yet (docs/PLAN.md).
+ * With the bionic libc/pthread/libm layer in src/android/ (from the
+ * Bladeslinger port): load, relocate and resolve the three libraries,
+ * patch libmono, and run their constructors (milestone 1). Then, in
+ * ECD_MONO_SMOKE builds, self-test Mono (milestone 2, src/mono_smoke.c).
+ * No JNI entry point is called yet (docs/PLAN.md).
  */
 
+#include "android/bionic_io.h"
 #include "android/dynlib.h"
 #include "android/mono_gc_vita.h"
 #include "loader/so_util.h"
+#include "mono_smoke.h"
 #include "patches.h"
 #include "platform/log.h"
 #include "platform/platform.h"
@@ -208,6 +211,17 @@ int main(void)
         so_flush_caches(&s_mods[i]);
     }
     LOGI("%d imports left unresolved across %d libraries", unresolved, N_LIBS);
+
+    /* Fake /proc/self/{maps,stat,...} under ux0:data/ecds/proc: Boehm GC
+     * takes the main stack's base from /proc/self/stat and exits with
+     * "Mono requires /proc to be mounted" without it. */
+    bionic_io_write_proc_self(
+        s_mods[0].text_base, s_mods[0].text_base + s_mods[0].text_size,
+        s_mods[0].n_data ? s_mods[0].data_base[0] : 0,
+        s_mods[0].n_data ? s_mods[0].data_base[0] + s_mods[0].data_size[0] : 0,
+        s_mods[2].text_base, s_mods[2].text_base + s_mods[2].text_size,
+        s_mods[2].n_data ? s_mods[2].data_base[0] : 0,
+        s_mods[2].n_data ? s_mods[2].data_base[0] + s_mods[2].data_size[0] : 0);
     log_free_memory("after loading the libraries");
 
     for (i = 0; i < N_LIBS; i++) {
@@ -215,6 +229,20 @@ int main(void)
         LOGI("%s: constructors done", k_libs[i]);
     }
     log_free_memory("after the constructors");
+
+#ifdef ECD_MONO_SMOKE
+    {
+        int rc = ecd_mono_smoke(&s_mods[0]);
+        log_free_memory("after the Mono self-test");
+        ecd_log_flush();
+        ecd_vita_show_error(rc == 0
+            ? "Milestone 2: Mono is up. It loaded mscorlib and Assembly-CSharp, "
+              "JIT-compiled and ran String.Concat, and survived a full GC.\n\n"
+              "The game is not started yet."
+            : "Milestone 2: the Mono self-test failed. See debug.log.");
+        return 0;
+    }
+#endif
 
     {
         char msg[256];

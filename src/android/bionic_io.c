@@ -922,13 +922,13 @@ void bionic_io_write_proc_self(uintptr_t mono_text_s, uintptr_t mono_text_e,
             fprintf(f, "%08x-%08x r-xp 00000000 b3:01 101 /data/app-lib/libmono.so\n",
                     (unsigned)mono_text_s, (unsigned)mono_text_e);
         if (mono_data_e > mono_data_s)
-            fprintf(f, "%08x-%08x rw-p 0039d000 b3:01 101 /data/app-lib/libmono.so\n",
+            fprintf(f, "%08x-%08x rw-p 003ab000 b3:01 101 /data/app-lib/libmono.so\n",
                     (unsigned)mono_data_s, (unsigned)mono_data_e);
         if (unity_text_e > unity_text_s)
             fprintf(f, "%08x-%08x r-xp 00000000 b3:01 102 /data/app-lib/libunity.so\n",
                     (unsigned)unity_text_s, (unsigned)unity_text_e);
         if (unity_data_e > unity_data_s)
-            fprintf(f, "%08x-%08x rw-p 0066e000 b3:01 102 /data/app-lib/libunity.so\n",
+            fprintf(f, "%08x-%08x rw-p 00a64000 b3:01 102 /data/app-lib/libunity.so\n",
                     (unsigned)unity_data_s, (unsigned)unity_data_e);
         fprintf(f, "%08x-%08x rw-p 00000000 00:00 0 [stack]\n",
                 (unsigned)stk_lo, (unsigned)stk_hi);
@@ -942,13 +942,13 @@ void bionic_io_write_proc_self(uintptr_t mono_text_s, uintptr_t mono_text_e,
     f = fopen(DATA_PATH "proc/stat", "wb");
     if (f) {
         /* Linux /proc/self/stat: field 28 is startstack (high end of main stack) */
-        fprintf(f, "1000 (bladeslinger) R 1 1000 1000 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0 0 0 0 %u 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+        fprintf(f, "1000 (ecds) R 1 1000 1000 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0 0 0 0 %u 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
                 (unsigned)stk_hi);
         fclose(f);
     }
     f = fopen(DATA_PATH "proc/status", "wb");
     if (f) {
-        fprintf(f, "Name:\tbladeslinger\nState:\tR (running)\nPid:\t1000\nPPid:\t1\nThreads:\t1\nVmRSS:\t65536 kB\n");
+        fprintf(f, "Name:\tecds\nState:\tR (running)\nPid:\t1000\nPPid:\t1\nThreads:\t1\nVmRSS:\t65536 kB\n");
         fclose(f);
     }
     f = fopen(DATA_PATH "proc/cmdline", "wb");

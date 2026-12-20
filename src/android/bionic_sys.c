@@ -28,9 +28,9 @@ uintptr_t    bionic_data_start      = 0;
 #define BIONIC_ENV_MAX 64
 #define BIONIC_ENV_BUF 256
 static char g_env_storage[BIONIC_ENV_MAX][BIONIC_ENV_BUF] = {
-    "HOME=/data/data/com.kerosenegames.bsep1free",
-    "TMPDIR=/data/data/com.kerosenegames.bsep1free/files",
-    "TMP=/data/data/com.kerosenegames.bsep1free/files",
+    "HOME=/data/data/" ECD_PACKAGE,
+    "TMPDIR=/data/data/" ECD_PACKAGE "/files",
+    "TMP=/data/data/" ECD_PACKAGE "/files",
     "MONO_DEBUG=explicit-null-checks",
 };
 static char *g_env_ptrs[BIONIC_ENV_MAX + 1] = {
