@@ -1,0 +1,14 @@
+#ifndef ECD_PLATFORM_H
+#define ECD_PLATFORM_H
+
+/* Vita-side services the loader and the Android reimplementations share. */
+
+/* Where make_game_data.py's output lives on the Vita (lib/, assets/,
+ * files/ for the game's saves). */
+#define ECD_DATA_DIR "ux0:data/ecds"
+
+/* Show a message box until the user closes it. Brings up vitaGL first if
+ * nothing has, so it works before the game owns the display. */
+void ecd_vita_show_error(const char *msg);
+
+#endif /* ECD_PLATFORM_H */

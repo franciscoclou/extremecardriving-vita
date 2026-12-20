@@ -1,0 +1,57 @@
+# --- build output ---
+build/
+build-*/
+release/
+*.velf
+*.self
+*.vpk
+eboot.bin
+param.sfo
+
+# --- the original game, and anything extracted from it ---
+# Never commit these. apk/ is the unpacked retail APK; game_out/ is the
+# libraries and data tree make_game_data.py writes from it.
+apk/
+game_out/
+*.apk
+*.obb
+
+# --- derived artifacts ---
+/tools/
+/ghidra/
+
+# --- runtime debugging artifacts ---
+debug*.log
+psp2core-*.psp2dmp
+dumps/
+
+# --- local development tools, kept out of the repo ---
+CLAUDE.md
+.claude/
+tests/
+docker/harness/
+docs/PLAN.md
+scripts/deploy.sh
+scripts/getdump.sh
+scripts/ghidra/
+scripts/ghidra_lib.sh
+scripts/log.sh
+scripts/parsedump.sh
+scripts/rea.sh
+scripts/setup.sh
+scripts/vita_push.sh
+
+# --- local overrides ---
+scripts/env.local.sh
+
+# --- editor / os ---
+.vscode/
+.idea/
+.cache/
+compile_commands.json
+*.o
+*.a
+!third_party/**/*.a
+.DS_Store
+saves/
+__pycache__/
