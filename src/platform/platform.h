@@ -6,6 +6,11 @@
 /* Where make_game_data.py's output lives on the Vita (lib/, assets/,
  * files/ for the game's saves). */
 #define ECD_DATA_DIR "ux0:data/ecds"
+/* The same with a trailing slash, for string concatenation (the
+ * Bladeslinger-derived files in src/android/ use this name). */
+#define DATA_PATH ECD_DATA_DIR "/"
+/* The Android package name, as the game sees it in its paths. */
+#define ECD_PACKAGE "com.aim.racing"
 
 /* Show a message box until the user closes it. Brings up vitaGL first if
  * nothing has, so it works before the game owns the display. */

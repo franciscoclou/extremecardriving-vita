@@ -6,18 +6,21 @@
  * reimplementations (src/android/). The game's C# (Assembly-CSharp.dll)
  * runs on that libmono, unmodified.
  *
- * Milestone 0 (now): load, relocate and resolve the three libraries, log
- * every import that is still missing, and stop. No constructor or JNI
- * entry point is called yet. ECD_RUN_GAME will gate that once the
- * imports exist (docs/PLAN.md).
+ * Milestone 1 (now): with the bionic libc/pthread/libm layer in
+ * src/android/ (from the Bladeslinger port), load, relocate and resolve
+ * the three libraries, patch libmono, and run their constructors. No JNI
+ * entry point is called yet (docs/PLAN.md).
  */
 
-#include "android/imports.h"
+#include "android/dynlib.h"
+#include "android/mono_gc_vita.h"
 #include "loader/so_util.h"
+#include "patches.h"
 #include "platform/log.h"
 #include "platform/platform.h"
 
 #include <kubridge.h>
+#include <pthread.h>
 #include <psp2/apputil.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
@@ -34,6 +37,8 @@
  * param.sfo (CMakeLists.txt) unlocks the extended budget this needs. */
 #define ECD_HEAP_MB 192
 int _newlib_heap_size_user = ECD_HEAP_MB * 1024 * 1024;
+/* Unity's and Mono's init paths recurse deeply. */
+unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;
 
 int _vshKernelSearchModuleByName(const char *name, int *unk);
 
@@ -177,6 +182,12 @@ int main(void)
 
     install_exception_handlers();
 
+    /* Mono's JIT code and Boehm's heap come from one kubridge RWX arena
+     * (mmap is routed there); the GC needs every thread that touches
+     * managed memory registered, starting with this one. */
+    mono_gc_vita_init();
+    bs_gc_register_thread((int)sceKernelGetThreadId(), pthread_self());
+
     for (i = 0; i < N_LIBS; i++) {
         int rc;
         snprintf(path, sizeof(path), "%s/lib/%s", ECD_DATA_DIR, k_libs[i]);
@@ -185,17 +196,31 @@ int main(void)
             fatal("Could not load %s (%#x).\n\n"
                   "kubridge v0.3.1 or newer is needed for kuKernelMemProtect.", path, (unsigned)rc);
         so_relocate(&s_mods[i]);
-        unresolved += so_resolve(&s_mods[i], ecd_dynlib, ecd_dynlib_size, 0);
+        /* libmono resolves against our table only (it needs nothing from
+         * the other two); the others also see what earlier libs export. */
+        unresolved += so_resolve(&s_mods[i], ecd_dynlib, ecd_dynlib_size, i == 0);
+        if (i == 0) {
+            if (ecd_patch_libmono(&s_mods[0]) < 0)
+                fatal("libmono.so does not match version 4.17.6.\n\n"
+                      "Run make_game_data.py again on the 4.17.6 APK.");
+            mono_gc_vita_bind_libmono(&s_mods[0]);
+        }
         so_flush_caches(&s_mods[i]);
     }
     LOGI("%d imports left unresolved across %d libraries", unresolved, N_LIBS);
     log_free_memory("after loading the libraries");
 
+    for (i = 0; i < N_LIBS; i++) {
+        so_initialize(&s_mods[i]);
+        LOGI("%s: constructors done", k_libs[i]);
+    }
+    log_free_memory("after the constructors");
+
     {
         char msg[256];
         snprintf(msg, sizeof(msg),
-                 "Milestone 0: libmono, libmain and libunity are loaded and relocated, "
-                 "with %d imports still unresolved (listed in debug.log).\n\n"
+                 "Milestone 1: libmono, libmain and libunity are loaded and their "
+                 "constructors ran, with %d imports still unresolved (listed in debug.log).\n\n"
                  "The game is not started yet.", unresolved);
         LOGI("%s", msg);
         ecd_log_flush();

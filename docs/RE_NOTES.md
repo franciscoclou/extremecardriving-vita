@@ -79,6 +79,37 @@ Different from Bladeslinger:
 |---|---|---|
 | `0x113104` | `mono_arch_flush_icache` (static, unnamed) | `push {r4,r7,fp}` (`0xe92d0890`, same preimage as Bladeslinger's at its `0x117980`), then `svc #0` at `0x113148` with r7 = `0xf0002` (`__ARM_NR_cacheflush`), r0 = start, r1 = end. A raw Linux syscall: on the Vita it must be hooked to `kuKernelFlushCaches(start, end - start)`. |
 
+Boehm GC (libmono's `libgc`, thread stop-the-world over signals 30/24,
+which the Vita does not have; `src/android/mono_gc_vita.c` replaces it
+cooperatively, as Bladeslinger does):
+
+| address | what | notes |
+|---|---|---|
+| `0x2d4904` | `GC_suspend_handler(sig)` | checks `sig == 30` (SIGPWR), saves sp in the GC_thread, `sem_post(&GC_suspend_ack_sem)`, loops in `sigsuspend` until the thread's signal field is 24 (restart), posts again. |
+| `0x2d3f74` | thread-start helper | registers a GC_thread and posts the creator's semaphore. |
+| `0x2d34c8` | `GC_lookup_thread` (exported) | |
+| `0x3adc04` | GOT base (as `GC_suspend_handler` computes it) | |
+| `0x3adbd0` | GOT slot → `GC_suspend_ack_sem` at `.bss 0x3d204c` | R_ARM_RELATIVE |
+| `0x3adbc8` | GOT slot → `GC_stop_count` at `.bss 0x3d2040` | R_ARM_RELATIVE |
+
+GC_thread fields used (same as Bladeslinger's build): `+0x0c` signal
+(24 = restart), `+0x10` last_stop_count, `+0x14` saved stack pointer.
+
+## The bionic layer (2026-12-20)
+
+`src/android/` is Bladeslinger's `reimpl/bionic_*.c`, `mono_gc_vita.c`
+and `dynlib.c` (MIT), adapted: paths (`com.aim.racing`, `ux0:data/ecds/`),
+the libmono addresses above, the GL table and every `vglGetProcAddress`
+fallback removed, plus `libc_extra.c` for the 30-odd imports ECDS needs
+that Bladeslinger's libs did not. ABI checked by compiling `sizeof`s in
+the vitasdk image: `wchar_t`, `wint_t`, `wctype_t`, `time_t` (4),
+`timespec`, `timeval` (8) match bionic; `mbstate_t` (newlib 8, bionic 4),
+`struct stat` (newlib 40) and `dirent` do not and are converted.
+
+After it, `so_imports.py`: libmono 0 missing; libmain 40 and libunity 42
+Android NDK (input queue, looper, sensors, native window), libunity 104
+GL/EGL.
+
 ## Game side (C#)
 
 `assets/bin/Data/Managed/`: Assembly-CSharp (+firstpass), UnityScript,
