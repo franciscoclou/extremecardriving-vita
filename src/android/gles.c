@@ -194,6 +194,25 @@ static void w_glBindAttribLocation(GLuint prog, GLuint index, const GLchar *name
     b->idx[i] = index;
 }
 
+/* Viewport/framebuffer trace (first calls only): the loading screen came
+ * out as a ~129x129 box in the bottom-left corner. */
+static unsigned s_vp_logs;
+static void w_glViewport(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    if (s_vp_logs < 40) { s_vp_logs++; LOGI("GL: glViewport(%d, %d, %d, %d)", x, y, w, h); }
+    glViewport(x, y, w, h);
+}
+static void w_glScissor(GLint x, GLint y, GLsizei w, GLsizei h)
+{
+    if (s_vp_logs < 40) { s_vp_logs++; LOGI("GL: glScissor(%d, %d, %d, %d)", x, y, w, h); }
+    glScissor(x, y, w, h);
+}
+static void w_glBindFramebuffer(GLenum target, GLuint fb)
+{
+    if (s_vp_logs < 40) { s_vp_logs++; LOGI("GL: glBindFramebuffer(%#x, %u)", target, fb); }
+    glBindFramebuffer(target, fb);
+}
+
 /* Uniform locations. vitaGL returns -(address of its uniform record) as
  * the location (about 0x0E2xxxxx here), and Unity 4.7 sizes a per-program
  * table as (largest location + 1) * 16 bytes (libunity FUN_00390f9c,
@@ -561,7 +580,7 @@ const so_default_dynlib ecd_gles_dynlib[] = {
 
     /* GL, integer-only: straight to vitaGL */
     D(glActiveTexture), D(glAttachShader), D(glBindBuffer),
-    D(glBindFramebuffer), D(glBindRenderbuffer), D(glBindTexture),
+    W(glBindFramebuffer), D(glBindRenderbuffer), D(glBindTexture),
     D(glBlendEquationSeparate), D(glBlendFuncSeparate), D(glBlendFunc), D(glBlendEquation),
     D(glBufferData), D(glBufferSubData), D(glCheckFramebufferStatus), D(glClear),
     D(glClearStencil), D(glColorMask), D(glCopyTexSubImage2D), D(glCreateProgram),
@@ -575,10 +594,10 @@ const so_default_dynlib ecd_gles_dynlib[] = {
     D(glGetAttribLocation), D(glGetError), D(glGetFramebufferAttachmentParameteriv),
     D(glGetProgramInfoLog), D(glGetProgramiv), D(glGetShaderInfoLog), D(glGetShaderiv),
     D(glGetVertexAttribPointerv), D(glGetVertexAttribiv),
-    D(glPixelStorei), D(glReadPixels), D(glRenderbufferStorage), D(glScissor),
+    D(glPixelStorei), D(glReadPixels), D(glRenderbufferStorage), W(glScissor),
     D(glStencilFunc), D(glStencilFuncSeparate), D(glStencilMask), D(glStencilOp),
     D(glStencilOpSeparate), D(glTexImage2D), D(glTexParameteri), D(glTexSubImage2D),
-    D(glVertexAttribPointer), D(glViewport), D(glIsEnabled), D(glGetBooleanv),
+    D(glVertexAttribPointer), W(glViewport), D(glIsEnabled), D(glGetBooleanv),
     D(glGetFloatv), 
     D(glGetShaderSource), D(glIsTexture), D(glHint),
 };

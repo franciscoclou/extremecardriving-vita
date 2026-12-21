@@ -27,5 +27,7 @@ jstring ecd_jni_new_string(const char *s);
 /* A native the libraries registered with RegisterNatives, or NULL.
  * cls may be NULL to match any class. */
 void *ecd_jni_native(const char *cls, const char *name);
+/* 1 once if Java was asked to resize the surface since the last call. */
+int ecd_jni_take_resize(void);
 
 #endif

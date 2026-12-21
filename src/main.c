@@ -174,6 +174,10 @@ static void run_unity(void)
     for (;;) {
         uint64_t t0 = sceKernelGetProcessTimeWide();
         jboolean r;
+        if (ecd_jni_take_resize()) {
+            LOGI("surfaceChanged: nativeResize(960, 544, 960, 544) before frame %u", frame);
+            resize(env, player, 960, 544, 960, 544);
+        }
         if (frame < 5) LOGI("nativeRender #%u", frame);
         r = render(env, player);
         if (frame < 5 || (frame < 600 && frame % 60 == 0))

@@ -270,6 +270,23 @@ M(m_false) { UNUSED; return Z_(0); }
 M(m_void)  { UNUSED; return V_(); }
 M(m_zeroI) { UNUSED; return I_(0); }
 
+/* On Android, triggerResizeCall() and setScreenSize(w, h, low) make Java
+ * re-lay out the SurfaceView, which ends in surfaceChanged ->
+ * nativeResize. Unity waits for that: without it the screen stayed
+ * 128x128 (glViewport(0,0,128,128)). The render loop answers with
+ * nativeResize(960, 544, ...) before the next frame; the Vita's surface
+ * is always 960x544, so a smaller setScreenSize is not honoured. */
+static volatile int s_resize_pending;
+int ecd_jni_take_resize(void) { int r = s_resize_pending; s_resize_pending = 0; return r; }
+M(m_triggerResizeCall) { UNUSED; s_resize_pending = 1; return I_(0); }
+M(m_setScreenSize)
+{
+    (void)thiz;
+    LOGI("[JNI] setScreenSize(%d, %d, low=%d)", (int)a[0].i, (int)a[1].i, (int)a[2].z);
+    s_resize_pending = 1;
+    return I_(0);
+}
+
 /* SharedPreferences and its Editor (same backing store) */
 static ecd_prefs *prefs_of(jobject thiz)
 {
@@ -471,6 +488,8 @@ static const mimpl k_methods[] = {
 
     /* UnityPlayer */
     { NULL, "getSplashMode",          "()I", m_zeroI },
+    { NULL, "triggerResizeCall",      "()V", m_triggerResizeCall },
+    { NULL, "setScreenSize",          "(IIZ)V", m_setScreenSize },
     { NULL, "getInternetReachability","()I", m_zeroI },     /* NotReachable */
     { NULL, "showVideoPlayer",        NULL,  m_showVideo },
     { NULL, "kill",                   "()V", m_kill },
@@ -609,7 +628,7 @@ static jvalue invoke(jobject thiz, jmethodID id, const jvalue *args)
 
     r.j = 0;
     if (!m) {
-        LOGE("[JNI] call through a bad jmethodID %p", (void *)id);
+        LOGE("[JNI] call through a bad jmethodID %p on %s", (void *)id, class_of(thiz));
         return r;
     }
     if (!m->seen) {
