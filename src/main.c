@@ -15,6 +15,7 @@
  */
 
 #include "android/bionic_io.h"
+#include "android/bionic_sys.h"
 #include "android/dynlib.h"
 #include "android/mono_gc_vita.h"
 #include "jni/unity_jni.h"
@@ -226,9 +227,47 @@ static int in_eboot(uint32_t addr)
     return s_eboot_base && addr >= s_eboot_base && addr - s_eboot_base < s_eboot_size;
 }
 
+/* JIT-compiled C#: ask Mono which method holds addr. */
+static const char *managed_name(uint32_t addr, uint32_t *off)
+{
+    typedef void *(*domain_fn)(void);
+    typedef void *(*find_fn)(void *, void *);
+    typedef void *(*get_fn)(void *);
+    typedef char *(*name_fn)(void *, int);
+    static domain_fn get_domain, root_domain;
+    static find_fn find;
+    static get_fn get_method, get_start;
+    static name_fn full_name;
+    void *ji = NULL, *d;
+
+    if (!find) {
+        get_domain  = (domain_fn)so_symbol(&s_mods[0], "mono_domain_get");
+        root_domain = (domain_fn)so_symbol(&s_mods[0], "mono_get_root_domain");
+        find        = (find_fn)so_symbol(&s_mods[0], "mono_jit_info_table_find");
+        get_method  = (get_fn)so_symbol(&s_mods[0], "mono_jit_info_get_method");
+        get_start   = (get_fn)so_symbol(&s_mods[0], "mono_jit_info_get_code_start");
+        full_name   = (name_fn)so_symbol(&s_mods[0], "mono_method_full_name");
+        if (!get_domain || !root_domain || !find || !get_method || !get_start || !full_name) {
+            find = NULL;
+            return NULL;
+        }
+    }
+    if ((d = get_domain()) != NULL) ji = find(d, (void *)addr);
+    if (!ji && (d = root_domain()) != NULL) ji = find(d, (void *)addr);
+    if (!ji) return NULL;
+    *off = addr - (uint32_t)(uintptr_t)get_start(ji);
+    return full_name(get_method(ji), 1);
+}
+
 static void log_addr(const char *what, uint32_t addr)
 {
     so_module *m = so_find_module_by_addr(addr);
+    if (!m && !in_eboot(addr)) {
+        uint32_t off = 0;
+        const char *name = managed_name(addr, &off);
+        if (name) LOGE("  %s %#08x = [C#] %s +%#x", what, (unsigned)addr, name, (unsigned)off);
+        return;
+    }
     if (m)
         LOGE("  %s %#08x = %s+%#x", what, (unsigned)addr, m->soname,
              (unsigned)(addr - m->load_addr));
@@ -237,9 +276,69 @@ static void log_addr(const char *what, uint32_t addr)
              (unsigned)(addr - s_eboot_base), (unsigned)(addr - s_eboot_base + 0x81000000u));
 }
 
+/* A data abort inside JIT-compiled C# goes to the SIGSEGV handler Mono
+ * (or Unity, chaining to Mono) installed through sigaction, with a Linux
+ * ARM siginfo/ucontext built from kubridge's context: that is how Mono
+ * turns a null dereference into NullReferenceException (Unity then logs
+ * it and the game carries on). Mono rewrites the context to resume in
+ * its throw path; the registers are copied back and we return, so
+ * kubridge resumes there. Returns 1 if the context was redirected. */
+typedef void (*sa_sigaction_fn)(int, void *, void *);
+
+static int deliver_sigsegv(KuKernelExceptionContext *ctx)
+{
+    static __thread int depth;
+    uint32_t flags = 0, off;
+    uintptr_t h = bionic_signal_handler(11, &flags);
+    uint32_t si[32], uc[256];
+    const char *name;
+
+    if (!h || h == 1 || depth) return 0;          /* none, SIG_IGN, or nested */
+    if (!(name = managed_name(ctx->pc, &off))) return 0;
+    LOGW("NullReference? data abort at %#x [C#] %s +%#x (far %#x): to Mono",
+         (unsigned)ctx->pc, name, (unsigned)off, (unsigned)ctx->FAR);
+
+    memset(si, 0, sizeof(si));
+    memset(uc, 0, sizeof(uc));
+    si[0] = 11;                     /* si_signo SIGSEGV */
+    si[2] = 1;                      /* si_code SEGV_MAPERR */
+    si[3] = ctx->FAR;               /* si_addr */
+    /* ucontext: flags, link, stack_t (3 words), then sigcontext at +20:
+     * trap_no, error_code, oldmask, r0..r10, fp, ip, sp, lr, pc, cpsr,
+     * fault_address */
+    uint32_t *mc = &uc[5];
+    mc[0] = 14;
+    mc[3] = ctx->r0;  mc[4] = ctx->r1;  mc[5] = ctx->r2;   mc[6] = ctx->r3;
+    mc[7] = ctx->r4;  mc[8] = ctx->r5;  mc[9] = ctx->r6;   mc[10] = ctx->r7;
+    mc[11] = ctx->r8; mc[12] = ctx->r9; mc[13] = ctx->r10; mc[14] = ctx->r11;
+    mc[15] = ctx->r12; mc[16] = ctx->sp; mc[17] = ctx->lr; mc[18] = ctx->pc;
+    mc[19] = ctx->SPSR; mc[20] = ctx->FAR;
+
+    depth++;
+    if (flags & 4)                  /* SA_SIGINFO */
+        ((sa_sigaction_fn)h)(11, si, uc);
+    else
+        ((void (*)(int))h)(11);
+    depth--;
+
+    if (mc[18] == ctx->pc && mc[16] == ctx->sp) {
+        LOGE("  the SIGSEGV handler returned without redirecting the context");
+        return 0;
+    }
+    ctx->r0 = mc[3];  ctx->r1 = mc[4];  ctx->r2 = mc[5];   ctx->r3 = mc[6];
+    ctx->r4 = mc[7];  ctx->r5 = mc[8];  ctx->r6 = mc[9];   ctx->r7 = mc[10];
+    ctx->r8 = mc[11]; ctx->r9 = mc[12]; ctx->r10 = mc[13]; ctx->r11 = mc[14];
+    ctx->r12 = mc[15]; ctx->sp = mc[16]; ctx->lr = mc[17]; ctx->pc = mc[18];
+    ctx->SPSR = mc[19];
+    LOGW("  resuming at %#x (sp %#x)", (unsigned)ctx->pc, (unsigned)ctx->sp);
+    return 1;
+}
+
 static void exception_handler(KuKernelExceptionContext *ctx)
 {
     uint32_t type = ctx->exceptionType;
+    if (type == KU_KERNEL_EXCEPTION_TYPE_DATA_ABORT && deliver_sigsegv(ctx))
+        return;
     LOGE("EXCEPTION type=%u pc=%#08x lr=%#08x sp=%#08x far=%#08x",
          (unsigned)type, (unsigned)ctx->pc, (unsigned)ctx->lr,
          (unsigned)ctx->sp, (unsigned)ctx->FAR);
@@ -266,7 +365,9 @@ static void exception_handler(KuKernelExceptionContext *ctx)
             if (ctx->sp < top && (top - ctx->sp) / 4 < (uint32_t)n) n = (int)((top - ctx->sp) / 4);
         }
         for (i = 0; i < n && shown < 20; i++) {
-            if (so_find_module_by_addr(sp[i]) || ((sp[i] & 1) && in_eboot(sp[i]))) {
+            uint32_t off;
+            if (so_find_module_by_addr(sp[i]) || ((sp[i] & 1) && in_eboot(sp[i])) ||
+                (sp[i] >= 0x80000000u && managed_name(sp[i], &off))) {
                 log_addr("stack", sp[i]);
                 shown++;
             }

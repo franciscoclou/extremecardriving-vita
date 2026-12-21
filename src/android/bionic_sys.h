@@ -142,6 +142,9 @@ char *bionic_strcasestr(const char *haystack, const char *needle);
 long  bionic_lrand48(void);
 void  bionic_srand48(long seedval);
 
+/* The handler last installed for sig through sigaction (0 if none). */
+uintptr_t bionic_signal_handler(int sig, uint32_t *flags);
+
 #ifdef __cplusplus
 }
 #endif

@@ -284,10 +284,30 @@ long bionic_syscall(long number, ...) {
 int bionic_tkill(int tid, int sig) { return bs_gc_handle_tkill(tid, sig); }
 int bionic_kill(int pid, int sig) { (void)pid; (void)sig; return 0; }
 int bionic_raise(int sig) { LOGW("[SYS] raise(%d) ignored", sig); return 0; }
+/* Handlers are recorded, never delivered by a kernel: main.c's kubridge
+ * exception handler calls the SIGSEGV one for faults in JIT code, which
+ * is how Mono turns a null dereference into NullReferenceException.
+ * bionic ARM struct sigaction: handler +0, sa_mask +4, sa_flags +8,
+ * sa_restorer +12. */
+static uint32_t s_sigact[32][4];
+
 int bionic_sigaction(int sig, const void *act, void *oldact) {
-    (void)sig; (void)act;
-    if (oldact) memset(oldact, 0, 20);
+    if (sig <= 0 || sig >= 32) { errno = EINVAL; return -1; }
+    if (oldact) memcpy(oldact, s_sigact[sig], 16);
+    if (act) {
+        const uint32_t *a = (const uint32_t *)act;
+        so_module *m = so_find_module_by_addr(a[0]);
+        memcpy(s_sigact[sig], a, 16);
+        LOGI("[SIG] sigaction(%d): handler %#x (%s+%#x) flags %#x", sig, (unsigned)a[0],
+             m ? m->soname : "?", m ? (unsigned)(a[0] - m->load_addr) : 0u, (unsigned)a[2]);
+    }
     return 0;
+}
+
+uintptr_t bionic_signal_handler(int sig, uint32_t *flags) {
+    if (sig <= 0 || sig >= 32) return 0;
+    if (flags) *flags = s_sigact[sig][2];
+    return s_sigact[sig][0];
 }
 void *bionic_bsd_signal(int sig, void *handler) { (void)sig; (void)handler; return NULL; }
 int bionic_sigprocmask(int how, const void *set, void *oldset) { (void)how;(void)set; if (oldset) memset(oldset,0,4); return 0; }
