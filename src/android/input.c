@@ -155,23 +155,14 @@ static void poll_touch(void)
     }
 }
 
-/* Vita buttons -> Android keycodes. Unity maps these to KeyCode: BACK is
- * Escape (Unity games' back/close), BUTTON_A..START are JoystickButton0..,
- * the D-pad keys are the arrow keys. Start is BACK (pause; Circle resets the car); driving
- * itself goes through game/pad.c. */
+/* Vita buttons -> Android keycodes. Only Start goes to Unity, as BACK
+ * (Escape: the game's back/pause). The other buttons drive the car through
+ * game/pad.c and must not reach Unity as keys: NGUI's UICamera treats
+ * JoystickButton0 (BUTTON_A) as its submit key and "clicks" the selected
+ * widget on release -- with Cross as BUTTON_A, every release of the gas
+ * pressed the last-touched HUD button (the reset button, for example). */
 static const struct { uint32_t btn; int32_t key; int32_t source; const char *name; } k_keys[] = {
-    { SCE_CTRL_CIRCLE,   97,  AINPUT_SOURCE_GAMEPAD, "BUTTON_B" },   /* reset: game/pad.c */
-    { SCE_CTRL_CROSS,    96,  AINPUT_SOURCE_GAMEPAD, "BUTTON_A" },
-    { SCE_CTRL_SQUARE,   99,  AINPUT_SOURCE_GAMEPAD, "BUTTON_X" },
-    { SCE_CTRL_TRIANGLE, 100, AINPUT_SOURCE_GAMEPAD, "BUTTON_Y" },
-    { SCE_CTRL_LTRIGGER, 102, AINPUT_SOURCE_GAMEPAD, "BUTTON_L1" },
-    { SCE_CTRL_RTRIGGER, 103, AINPUT_SOURCE_GAMEPAD, "BUTTON_R1" },
     { SCE_CTRL_START,    4,   AINPUT_SOURCE_GAMEPAD, "BACK (Start)" },
-    { SCE_CTRL_SELECT,   109, AINPUT_SOURCE_GAMEPAD, "BUTTON_SELECT" },
-    { SCE_CTRL_UP,       19,  AINPUT_SOURCE_DPAD,    "DPAD_UP" },
-    { SCE_CTRL_DOWN,     20,  AINPUT_SOURCE_DPAD,    "DPAD_DOWN" },
-    { SCE_CTRL_LEFT,     21,  AINPUT_SOURCE_DPAD,    "DPAD_LEFT" },
-    { SCE_CTRL_RIGHT,    22,  AINPUT_SOURCE_DPAD,    "DPAD_RIGHT" },
 };
 
 static void poll_buttons(void)

@@ -449,3 +449,13 @@ So `src/game/pad.c` finds the live GameLogic with
 gchandle) and writes the fields with `mono_field_set_value` before each
 nativeRender. It writes only while a pad control is in use, so touch
 still works. The arrows layout (`controls == 2`) is the default.
+
+### Vita buttons must not reach Unity as joystick keys
+
+NGUI's `UICamera` (.ctor) has `submitKey0 = Return (13)`, `submitKey1 =
+JoystickButton0 (330)`, `cancelKey0 = Escape (27)`, `cancelKey1 =
+JoystickButton1 (331)`. Sending Cross as Android BUTTON_A (=
+JoystickButton0) made every release of the gas "click" the selected
+widget, i.e. the last-touched HUD button (the reset button, say). Only
+Start is sent as a key now (BACK = Escape); everything else goes through
+`src/game/pad.c`.
