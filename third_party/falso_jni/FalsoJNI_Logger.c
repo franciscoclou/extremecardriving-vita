@@ -16,6 +16,7 @@
 
 #include "FalsoJNI_Logger.h"
 #include "FalsoJNI.h"
+#include "platform/log.h" /* ECDS */
 
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/threadmgr.h>
@@ -53,14 +54,14 @@ static char _fjni_log_buffer_2[2048];
     va_start(list, fmt); \
     sceClibVsnprintf(_fjni_log_buffer_2, sizeof(_fjni_log_buffer_2) - 1, _fjni_log_buffer_1, list); \
     va_end(list); \
-    sceClibPrintf(_fjni_log_buffer_2);
+    ecd_log_write("J", "FalsoJNI", 0, "%s", _fjni_log_buffer_2); /* ECDS: into debug.log */
 
 void _fjni_log_info(const char *fi, int li, const char *fn, const char* fmt, ...) {
 #if FALSOJNI_DEBUGLEVEL <= FALSOJNI_DEBUG_INFO
     LOG_LOCK
 
     sceClibSnprintf(_fjni_log_buffer_1, sizeof(_fjni_log_buffer_1) - 1,
-                    "%s[INFO] %s%s\n", COLOR_BLUE, fmt, COLOR_END);
+                    "[INFO] %s", fmt);
 
     LOG_PRINT
     LOG_UNLOCK
@@ -72,7 +73,7 @@ void _fjni_log_warn(const char *fi, int li, const char *fn, const char* fmt, ...
     LOG_LOCK
 
     sceClibSnprintf(_fjni_log_buffer_1, sizeof(_fjni_log_buffer_1) - 1,
-                    "%s[WARN][%s:%d][%s] %s%s\n", COLOR_ORANGE, fi, li, fn, fmt, COLOR_END);
+                    "[WARN][%s] %s", fn, fmt);
 
     LOG_PRINT
     LOG_UNLOCK
@@ -84,7 +85,7 @@ void _fjni_log_debug(const char *fi, int li, const char *fn, const char* fmt, ..
     LOG_LOCK
 
     sceClibSnprintf(_fjni_log_buffer_1, sizeof(_fjni_log_buffer_1) - 1,
-                    "[DBG][%s:%d][%s] %s\n", fi, li, fn, fmt);
+                    "[DBG][%s] %s", fn, fmt);
 
     LOG_PRINT
     LOG_UNLOCK
@@ -96,7 +97,7 @@ void _fjni_log_error(const char *fi, int li, const char *fn, const char* fmt, ..
     LOG_LOCK
 
     sceClibSnprintf(_fjni_log_buffer_1, sizeof(_fjni_log_buffer_1) - 1,
-                    "%s[ERROR][%s:%d][%s] %s%s\n", COLOR_RED, fi, li, fn, fmt, COLOR_END);
+                    "[ERROR][%s] %s", fn, fmt);
 
     LOG_PRINT
     LOG_UNLOCK

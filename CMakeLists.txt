@@ -22,7 +22,7 @@ set(ECD_LOG_HOST "255.255.255.255" CACHE STRING "PC IP that receives debug logs"
 set(ECD_LOG_PORT "18194"         CACHE STRING "UDP port for debug logs")
 option(ECD_VERBOSE_LOG "Compile in per-frame LOGV() output" OFF)
 option(ECD_RELEASE "Public build: log to the memory card only, no network" OFF)
-option(ECD_MONO_SMOKE "Initialise Mono ourselves and self-test it (milestone 2) instead of starting Unity" ON)
+option(ECD_MONO_SMOKE "Initialise Mono ourselves and self-test it (milestone 2) instead of starting Unity" OFF)
 
 set(CMAKE_C_STANDARD 99)
 add_compile_options(
@@ -57,6 +57,20 @@ file(GLOB_RECURSE ECD_SOURCES
   ${CMAKE_SOURCE_DIR}/src/*.cpp
   ${CMAKE_SOURCE_DIR}/src/*.S
 )
+
+# FalsoJNI (MIT): the fake JavaVM/JNIEnv, strings and arrays. Its method
+# and field handling is replaced by src/jni/unity_jni.c. FALSOJNI_DEBUGLEVEL
+# 2 = warnings and errors (to sceClibPrintf only).
+set(FALSOJNI_SOURCES
+  ${CMAKE_SOURCE_DIR}/third_party/falso_jni/FalsoJNI.c
+  ${CMAKE_SOURCE_DIR}/third_party/falso_jni/FalsoJNI_ImplBridge.c
+  ${CMAKE_SOURCE_DIR}/third_party/falso_jni/FalsoJNI_Logger.c
+  ${CMAKE_SOURCE_DIR}/third_party/falso_jni/converter.c
+)
+set_source_files_properties(${FALSOJNI_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
+list(APPEND ECD_SOURCES ${FALSOJNI_SOURCES})
+include_directories(${CMAKE_SOURCE_DIR}/third_party/falso_jni)
+add_compile_definitions(FALSOJNI_DEBUGLEVEL=2)
 
 add_executable(${PROJECT_NAME} ${ECD_SOURCES})
 

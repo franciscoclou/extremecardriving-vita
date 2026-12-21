@@ -9,13 +9,15 @@
  * With the bionic libc/pthread/libm layer in src/android/ (from the
  * Bladeslinger port): load, relocate and resolve the three libraries,
  * patch libmono, and run their constructors (milestone 1). Then, in
- * ECD_MONO_SMOKE builds, self-test Mono (milestone 2, src/mono_smoke.c).
- * No JNI entry point is called yet (docs/PLAN.md).
+ * ECD_MONO_SMOKE builds, self-test Mono (milestone 2, src/mono_smoke.c);
+ * otherwise start Unity through its JNI entry points with the fake Java
+ * of src/jni/ (milestone 3). Rendering is not started yet (docs/PLAN.md).
  */
 
 #include "android/bionic_io.h"
 #include "android/dynlib.h"
 #include "android/mono_gc_vita.h"
+#include "jni/unity_jni.h"
 #include "loader/so_util.h"
 #include "mono_smoke.h"
 #include "patches.h"
@@ -73,6 +75,60 @@ static void log_free_memory(const char *when)
     sceKernelGetFreeMemorySize(&info);
     LOGI("free memory %s: user %d KB, cdram %d KB, phycont %d KB", when,
          info.size_user / 1024, info.size_cdram / 1024, info.size_phycont / 1024);
+}
+
+/* What UnityPlayerNativeActivity.onCreate does on Android, in order
+ * (docs/RE_NOTES.md, "Java start-up order"): the libraries' JNI_OnLoad
+ * register their natives, then the UnityPlayer constructor calls
+ * initJni(activity), nativeFile(<APK path>), nativeInitWWW(WWW.class) and
+ * nativeSetDefaultDisplay(0). nativeFile also accepts a directory and
+ * chdir()s into it; we give it the data root, where the APK's assets/
+ * already sit unpacked (the APK deflates every data file, which Unity
+ * would inflate whole into memory). */
+typedef jint (*jni_onload_fn)(JavaVM *, void *);
+typedef void (*n_obj_fn)(JNIEnv *, jobject, jobject);
+typedef void (*n_int_fn)(JNIEnv *, jobject, jint);
+
+static int start_unity(void)
+{
+    JNIEnv *env;
+    jobject player;
+    n_obj_fn init_jni, native_file, init_www;
+    n_int_fn set_display;
+    int i;
+
+    ecd_jni_init();
+    env = ecd_jni_env();
+    player = ecd_jni_player();
+
+    for (i = 1; i < N_LIBS; i++) {          /* libmain, libunity */
+        jni_onload_fn onload = (jni_onload_fn)so_symbol(&s_mods[i], "JNI_OnLoad");
+        if (!onload) continue;
+        LOGI("%s: JNI_OnLoad", k_libs[i]);
+        jint v = onload(ecd_jni_vm(), NULL);
+        LOGI("%s: JNI_OnLoad -> 0x%x", k_libs[i], (unsigned)v);
+        if (v < 0) return -1;
+    }
+
+    init_jni    = (n_obj_fn)ecd_jni_native(NULL, "initJni");
+    native_file = (n_obj_fn)ecd_jni_native(NULL, "nativeFile");
+    init_www    = (n_obj_fn)ecd_jni_native(NULL, "nativeInitWWW");
+    set_display = (n_int_fn)ecd_jni_native(NULL, "nativeSetDefaultDisplay");
+    if (!init_jni || !native_file || !init_www || !set_display) {
+        LOGE("libunity did not register the UnityPlayer natives");
+        return -1;
+    }
+
+    LOGI("UnityPlayer.initJni(activity)");
+    init_jni(env, player, ecd_jni_activity());
+    LOGI("UnityPlayer.nativeFile(\"/\")");
+    native_file(env, player, ecd_jni_new_string("/"));
+    LOGI("UnityPlayer.nativeInitWWW(WWW.class)");
+    init_www(env, player, (jobject)ecd_jni_find_class("com/unity3d/player/WWW"));
+    LOGI("UnityPlayer.nativeSetDefaultDisplay(0)");
+    set_display(env, player, 0);
+    LOGI("Unity JNI start-up done");
+    return 0;
 }
 
 static int file_exists(const char *path)
@@ -245,14 +301,14 @@ int main(void)
 #endif
 
     {
-        char msg[256];
-        snprintf(msg, sizeof(msg),
-                 "Milestone 1: libmono, libmain and libunity are loaded and their "
-                 "constructors ran, with %d imports still unresolved (listed in debug.log).\n\n"
-                 "The game is not started yet.", unresolved);
-        LOGI("%s", msg);
+        int rc = start_unity();
+        log_free_memory("after the Unity JNI start-up");
         ecd_log_flush();
-        ecd_vita_show_error(msg);
+        ecd_vita_show_error(rc == 0
+            ? "Milestone 3: libunity's JNI start-up ran (JNI_OnLoad, initJni, nativeFile, "
+              "nativeInitWWW, nativeSetDefaultDisplay). The Java calls it made are in debug.log.\n\n"
+              "Rendering is not started yet."
+            : "Milestone 3: the Unity JNI start-up failed. See debug.log.");
     }
     return 0;
 }

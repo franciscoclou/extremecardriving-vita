@@ -166,3 +166,81 @@ libunity probes extensions it can use: `GL_IMG_texture_compression_pvrtc`,
 special-cases PowerVR ("GL_EXT_shader_texture_lod extension is buggy on
 PowerVR drivers"). The Vita's SGX543 is PowerVR. Which texture format the
 game's assets use (Unity Android default: ETC1) is still unchecked.
+
+## Unity 4.7 JNI (libunity, 4.17.6)
+
+Unity 4.7 has none of Unity 3.5's `nativeInit` / `unityAndroidInit` /
+`unityAndroidPrepareGameLoop`. The UnityPlayer natives libunity registers
+(JNINativeMethod tables in .data from 0xa64ae8; addresses are file VAs):
+
+| native | signature | address |
+|---|---|---|
+| initJni | (Landroid/content/Context;)V | 0x3df128 |
+| nativeFile | (Ljava/lang/String;)V | 0x3e0b18 |
+| nativeSetDefaultDisplay | (I)V | 0x3defc8 |
+| nativeInitWWW | (Ljava/lang/Class;)V | 0x3e0a3c |
+| nativeRecreateGfxState | (Landroid/view/Surface;)V | 0x3df714 |
+| nativeResize | (IIII)V | 0x3df268 |
+| nativeRender | ()Z | 0x3df824 |
+| nativePause | ()Z | 0x3df470 |
+| nativeResume | ()V | 0x3df554 |
+| nativeFocusChanged | (Z)V | 0x3df62c |
+| nativeInjectEvent | (Landroid/view/InputEvent;)Z | 0x3dfa78 |
+| nativeDone | ()V | 0x3df394 |
+| UnitySendMessage | (export) | 0x3e0ce0 |
+
+FMOD's natives (`fmodProcess (Ljava/nio/ByteBuffer;)I` 0x5e7d88,
+`fmodInitJni` 0x5e8158, ...) are in the same tables. Every native wraps
+its body in a per-thread setjmp (FUN_003df0a4 returns the thread's
+state); a crash inside one is reported by Unity's own signal handler.
+
+- **initJni** (0x3df128): GetJavaVM, then FUN_003d429c(vm, this, context).
+- **nativeFile** (0x3e0b18): `stat(path)`; a directory is `chdir()`ed
+  into, a regular file is opened as the APK zip (FUN_003ce994, which reads
+  its central directory: "apkAddCentralDirectory"). Anything else throws.
+  We pass "/" (= ux0:data/ecds/, with assets/ unpacked): the APK deflates
+  every assets/bin/Data entry, which Unity would inflate whole into RAM.
+- **Player init** (FUN_003d2fe0, runs later on the render thread): builds
+  "assets/bin/" + "Data" (+ "/Managed"), `mono_register_machine_config`,
+  starts Mono with those paths and `exit(1)`s on failure.
+- Streaming assets path (FUN_00326430): "jar:file://" + apk path + "!/assets".
+
+### Java start-up order (classes.dex, scripts/dex_calls.py)
+
+The launcher is `com.unity3d.player.UnityPlayerNativeActivity` (a
+NativeActivity; `FBUnityPlayerNativeActivity` extends it). onCreate:
+requestWindowFeature, NativeActivity.onCreate (loads libmain: its
+`ANativeActivity_onCreate` dlsyms libunity entry points and starts an
+input thread on the AInputQueue), getWindow().takeSurface(null), then
+`new UnityPlayer(this)`:
+
+1. reads `assets/bin/Data/settings.xml` into a Bundle (Java only)
+2. `nativeFile(getPackageCodePath())`
+3. creates the SurfaceView, `initJni(context)`, `nativeInitWWW(WWW.class)`
+4. sensor/window services, `nativeSetDefaultDisplay(displayId)`
+5. starts thread "UnityMain" (UnityPlayer$b.run): loops
+   executeGLThreadJobs + nativeRender.
+
+Surface callbacks: surfaceCreated -> nativeRecreateGfxState(surface);
+surfaceChanged -> nativeResize(w, h, w, h); resume -> nativeResume;
+focus -> nativeFocusChanged; pause -> nativePause.
+
+libmain's own JNI_OnLoad (0x3298) registers 2 natives on one class.
+
+### What libunity asks of Java
+
+From the signature strings: Unity 4.7 keeps **PlayerPrefs in
+SharedPreferences** (getSharedPreferences, getInt/getFloat/getString/
+contains, edit/putInt/putFloat/putString/remove/apply/commit), reads
+Build/Build$VERSION fields, DisplayMetrics (getMetrics + fields),
+Settings$Secure ANDROID_ID, TelephonyManager.getDeviceId, Locale,
+PowerManager wake locks, Vibrator, KeyCharacterMap, InputDevice/
+MotionRange, MimeTypeMap, and on UnityPlayer: getSplashMode,
+executeGLThreadJobs, triggerResizeCall, kill, show/hideSoftInput,
+setSoftInputStr, getInternetReachability, showVideoPlayer,
+start/stopActivityIndicator, restartFMODAudioDevice. src/jni/unity_jni.c
+implements these; anything else is logged as "(missing)".
+
+FalsoJNI's own Call*MethodA hands its handlers a va_list built from a
+dead stack frame (`_AtoV`), and matches methods by name only, so
+unity_jni.c replaces its method/field/object layer entirely.

@@ -146,6 +146,16 @@ static void ensure_proc_files(void) {
 
 void bionic_io_remap_path(const char *in, char *out, size_t out_sz) {
     if (!in || !in[0]) { snprintf(out, out_sz, "%s", ""); return; }
+    /* Unity joins its data root and relative paths with '/', so a root
+     * of "/" gives "//assets/..."; the Vita's file system rejects "//". */
+    char squeezed[512];
+    if (in[0] == '/' && strstr(in, "//")) {
+        size_t j = 0;
+        for (size_t k = 0; in[k] && j < sizeof(squeezed) - 1; k++)
+            if (!(in[k] == '/' && j && squeezed[j - 1] == '/')) squeezed[j++] = in[k];
+        squeezed[j] = 0;
+        in = squeezed;
+    }
     ensure_proc_files();
 
     /* Redirect Mono OBB/APK Managed DLL lookups directly to extracted Managed directory */
