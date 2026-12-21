@@ -13,15 +13,20 @@
 #include "android/mono_tune.h"
 #include "platform/log.h"
 #include "platform/platform.h"
+#ifndef ECD_RELEASE
+#include "game/monoprof.h"
+#endif
 
 #include <stdint.h>
 #include <stdio.h>
 
 typedef void (*set_defaults_fn)(int verbose, uint32_t opts);
 static set_defaults_fn s_real;
+static void *(*s_sym)(const char *name);
 
 void ecd_mono_tune_bind(void *(*sym)(const char *name))
 {
+    s_sym = sym;
     s_real = (set_defaults_fn)sym("mono_set_defaults");
 }
 
@@ -36,6 +41,7 @@ void ecd_mono_set_defaults(int verbose, uint32_t opts)
             opts = (opts | or_) & ~andnot;
         fclose(f);
     }
+    if (s_sym) ecd_monoprof_install(s_sym);   /* before the runtime starts */
 #endif
     LOGI("mono_set_defaults(verbose %d, opts %#x) -> opts %#x", verbose, (unsigned)in, (unsigned)opts);
     if (s_real) s_real(verbose, opts);

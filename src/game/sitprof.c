@@ -183,6 +183,8 @@ static int patch_site(so_module *mod, char lib, uint32_t off, uintptr_t *head)
     return 0;
 }
 
+static uint32_t s_first = 300;
+
 void ecd_sitprof_install(so_module *unity, so_module *mono)
 {
     FILE *f = fopen(DATA_PATH "sitprof.txt", "r");
@@ -197,6 +199,10 @@ void ecd_sitprof_install(so_module *unity, so_module *mono)
         char lib;
         unsigned off;
         char name[96];
+        if (sscanf(line, "first %u", &off) == 1) {   /* first report after this many frames */
+            s_first = off;
+            continue;
+        }
         if (line[0] == 'i' && sscanf(line, "i %c %95s", &lib, name) == 2) {
             so_module *m = lib == 'u' ? unity : lib == 'm' ? mono : NULL;
             int rc = m ? patch_import(m, lib, strdup(name), &head[lib == 'm']) : -7;
@@ -253,7 +259,8 @@ void ecd_sitprof_frame(void)
     if (!s_n) return;
     uint64_t t = now_us();
     if (!start) start = t;
-    if (++frames < 300) return;
+    if (++frames < s_first) return;
+    s_first = 300;
     if (!sorted) sorted = malloc(sizeof(site) * MAX_SITES);
     if (!sorted) return;
     memcpy(sorted, s_sites, sizeof(site) * s_n);

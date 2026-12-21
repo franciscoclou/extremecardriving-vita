@@ -144,5 +144,37 @@ void ecd_impcount_bench(void)
     BENCH("sceKernelGetProcessTimeLow", 10000, sink = (void *)(intptr_t)sceKernelGetProcessTimeLow());
     (void)sink;
 }
+
+#include "android/mono_gc_vita.h"
+
+/* Read speed of a block: 16 KB (L1), then 2 MB (DRAM). Uncached
+ * memory would show up as ~10x slower in the 16 KB case. */
+static void read_bench(const char *label, const volatile uint32_t *p, size_t bytes)
+{
+    uint32_t sum = 0;
+    size_t sizes[2] = { 16 * 1024, 2 * 1024 * 1024 };
+    for (int k = 0; k < 2; k++) {
+        size_t n = sizes[k] / 4;
+        if (sizes[k] > bytes) continue;
+        int reps = k ? 4 : 256;
+        uint64_t t0 = sceKernelGetProcessTimeWide();
+        for (int r = 0; r < reps; r++)
+            for (size_t i = 0; i < n; i += 4) sum += p[i] + p[i + 1] + p[i + 2] + p[i + 3];
+        uint64_t dt = sceKernelGetProcessTimeWide() - t0;
+        LOGI("BENCH: read %-22s %5u KB: %7.1f MB/s", label, (unsigned)(sizes[k] / 1024),
+             (double)sizes[k] * reps / (dt ? dt : 1));
+    }
+    (void)sum;
+}
+
+void ecd_mem_bench(const void *lib, size_t lib_len)
+{
+    size_t len = 2 * 1024 * 1024;
+    void *heap = malloc(len);
+    void *rwx = bs_rwx_mmap(NULL, len, 7, 0x22, -1, 0);
+    if (heap) { memset(heap, 1, len); read_bench("newlib heap", heap, len); free(heap); }
+    if (rwx != (void *)-1) { memset(rwx, 1, len); read_bench("RWX arena (mmap)", rwx, len); bs_rwx_munmap(rwx, len); }
+    read_bench("library image", lib, lib_len);
+}
 #endif
 
