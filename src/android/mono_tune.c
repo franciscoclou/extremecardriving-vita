@@ -11,6 +11,7 @@
  * Development builds read "or <hex> andnot <hex>" from
  * ux0:data/ecds/mono_opts.txt to try other sets. */
 #include "android/mono_tune.h"
+#include "game/jitwarm.h"
 #include "platform/log.h"
 #include "platform/platform.h"
 #ifndef ECD_RELEASE
@@ -43,6 +44,7 @@ void ecd_mono_set_defaults(int verbose, uint32_t opts)
     }
     if (s_sym) ecd_monoprof_install(s_sym);   /* before the runtime starts */
 #endif
+    ecd_jitwarm_install();                        /* before the runtime starts */
     LOGI("mono_set_defaults(verbose %d, opts %#x) -> opts %#x", verbose, (unsigned)in, (unsigned)opts);
     if (s_real) s_real(verbose, opts);
 }

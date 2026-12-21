@@ -33,6 +33,7 @@
 #include "loader/so_util.h"
 #include "mono_smoke.h"
 #include "patches.h"
+#include "game/jitwarm.h"
 #include "platform/log.h"
 #include "platform/platform.h"
 
@@ -197,6 +198,7 @@ static void run_unity(void)
         }
         if (frame < 5) LOGI("nativeRender #%u", frame);
         r = render(env, player);
+        ecd_jitwarm_frame(frame);
 #ifndef ECD_RELEASE
         ecd_monoprof_frame();
         ecd_prof_frame();
@@ -520,6 +522,9 @@ int main(void)
             ecd_pad_bind(libmono_sym);
             ecd_ilpatch_bind(libmono_sym);
             ecd_mono_tune_bind(libmono_sym);
+            if (ecd_jitwarm_bind(&s_mods[0], libmono_sym) < 0)
+                fatal("libmono.so does not match version 4.17.6.\n\n"
+                      "Run make_game_data.py again on the 4.17.6 APK.");
 #ifndef ECD_RELEASE
             ecd_prof_bind(libmono_sym);
 #endif
