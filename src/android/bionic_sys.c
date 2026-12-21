@@ -170,13 +170,20 @@ int bionic_android_log_write(int prio, const char *tag, const char *text) {
     return 0;
 }
 
+/* Wall-clock microseconds. The RTC is read once (two calls, ~5.6 us) and
+ * the process clock added after that: libunity calls gettimeofday ~220
+ * times a frame, which cost ~1.2 ms of each frame on the Vita. */
 uint64_t bionic_get_unix_us(void) {
-    SceDateTime dt;
-    SceRtcTick tick = {0};
-    if (sceRtcGetCurrentClock(&dt, 0) >= 0 && sceRtcGetTick(&dt, &tick) >= 0) {
-        if (tick.tick > UNIX_EPOCH_US) return tick.tick - UNIX_EPOCH_US;
+    static uint64_t base;   /* unix us at process time 0 */
+    if (!base) {
+        SceDateTime dt;
+        SceRtcTick tick = {0};
+        uint64_t unix_us = 1700000000000000ULL;
+        if (sceRtcGetCurrentClock(&dt, 0) >= 0 && sceRtcGetTick(&dt, &tick) >= 0 && tick.tick > UNIX_EPOCH_US)
+            unix_us = tick.tick - UNIX_EPOCH_US;
+        base = unix_us - sceKernelGetProcessTimeWide();
     }
-    return 1700000000000000ULL + sceKernelGetProcessTimeWide();
+    return base + sceKernelGetProcessTimeWide();
 }
 
 int bionic_clock_gettime(int clk_id, struct timespec *tp) {
