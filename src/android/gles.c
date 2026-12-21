@@ -165,9 +165,46 @@ static void w_glCompileShader(GLuint sh)
     }
 }
 
+/* Unity binds attribute locations before attaching the shaders, and
+ * vitaGL's glBindAttribLocation dereferences the program's vertex shader
+ * (NULL until glAttachShader): data abort. Record the binds and apply
+ * them just before linking, when both shaders are attached (the
+ * Bladeslinger port's fix, same Unity behaviour). */
+#define MAX_PROGS 4096
+#define MAX_BINDS 16
+typedef struct { int n; GLuint idx[MAX_BINDS]; char name[MAX_BINDS][48]; } attr_binds;
+static attr_binds *s_binds[MAX_PROGS];
+
+static void w_glBindAttribLocation(GLuint prog, GLuint index, const GLchar *name)
+{
+    attr_binds *b;
+    int i;
+    if (!prog || !name || prog >= MAX_PROGS) return;
+    if (!s_binds[prog]) s_binds[prog] = calloc(1, sizeof(attr_binds));
+    b = s_binds[prog];
+    if (!b) return;
+    for (i = 0; i < b->n; i++)
+        if (!strcmp(b->name[i], name)) break;
+    if (i == b->n) {
+        if (b->n == MAX_BINDS) return;
+        b->n++;
+        snprintf(b->name[i], sizeof(b->name[i]), "%s", name);
+    }
+    b->idx[i] = index;
+}
+
+static void w_glDeleteProgram(GLuint prog)
+{
+    if (prog && prog < MAX_PROGS && s_binds[prog]) s_binds[prog]->n = 0;
+    glDeleteProgram(prog);
+}
+
 static void w_glLinkProgram(GLuint prog)
 {
     GLint ok = 0;
+    if (prog < MAX_PROGS && s_binds[prog])
+        for (int i = 0; i < s_binds[prog]->n; i++)
+            glBindAttribLocation(prog, s_binds[prog]->idx[i], s_binds[prog]->name[i]);
     glLinkProgram(prog);
     glGetProgramiv(prog, GL_LINK_STATUS, &ok);
     if (ok) {
@@ -456,15 +493,16 @@ const so_default_dynlib ecd_gles_dynlib[] = {
     W(glUniform2f), W(glUniform3f), W(glUniform4f), W(glVertexAttrib4f),
     W(glGetString), W(glGetIntegerv), W(glShaderSource), W(glCompileShader),
     W(glLinkProgram), W(glCompressedTexImage2D), W(glCompressedTexSubImage2D),
+    W(glBindAttribLocation), W(glDeleteProgram),
 
     /* GL, integer-only: straight to vitaGL */
-    D(glActiveTexture), D(glAttachShader), D(glBindAttribLocation), D(glBindBuffer),
+    D(glActiveTexture), D(glAttachShader), D(glBindBuffer),
     D(glBindFramebuffer), D(glBindRenderbuffer), D(glBindTexture),
     D(glBlendEquationSeparate), D(glBlendFuncSeparate), D(glBlendFunc), D(glBlendEquation),
     D(glBufferData), D(glBufferSubData), D(glCheckFramebufferStatus), D(glClear),
     D(glClearStencil), D(glColorMask), D(glCopyTexSubImage2D), D(glCreateProgram),
     D(glCreateShader), D(glCullFace), D(glDeleteBuffers), D(glDeleteFramebuffers),
-    D(glDeleteProgram), D(glDeleteRenderbuffers), D(glDeleteShader), D(glDeleteTextures),
+    D(glDeleteRenderbuffers), D(glDeleteShader), D(glDeleteTextures),
     D(glDepthFunc), D(glDepthMask), D(glDisable), D(glDisableVertexAttribArray),
     D(glDrawArrays), D(glDrawElements), D(glEnable), D(glEnableVertexAttribArray),
     D(glFinish), D(glFlush), D(glFramebufferRenderbuffer), D(glFramebufferTexture2D),
