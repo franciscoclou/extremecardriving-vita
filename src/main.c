@@ -19,6 +19,7 @@
 #include "android/dynlib.h"
 #include "android/input.h"
 #include "game/pad.h"
+#include "platform/audio.h"
 #include "android/mono_gc_vita.h"
 #include "jni/unity_jni.h"
 #include "loader/so_util.h"
@@ -172,6 +173,7 @@ static void run_unity(void)
     resize(env, player, 960, 544, 960, 544);
     LOGI("UnityPlayer.nativeResume()");
     resume(env, player);
+    ecd_audio_start();
     LOGI("UnityPlayer.nativeFocusChanged(true)");
     focus(env, player, JNI_TRUE);
     log_free_memory("before the first nativeRender");

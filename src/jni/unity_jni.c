@@ -1040,6 +1040,26 @@ static jint RegisterNatives_(JNIEnv *e, jclass c, const JNINativeMethod *m, jint
 }
 static jint UnregisterNatives_(JNIEnv *e, jclass c) { (void)e; (void)c; return 0; }
 
+/* Direct ByteBuffers (FMOD's fmodProcess(ByteBuffer)): a fake
+ * java/nio/ByteBuffer whose ptr is the memory and i[0] the capacity. */
+jobject ecd_jni_direct_buffer(void *mem, int capacity)
+{
+    fobj *o = new_obj("java/nio/ByteBuffer");
+    o->ptr = mem;
+    o->i[0] = capacity;
+    return (jobject)o;
+}
+static void *GetDirectBufferAddress_(JNIEnv *e, jobject b)
+{
+    fobj *o = as_obj(b); (void)e;
+    return o ? o->ptr : NULL;
+}
+static jlong GetDirectBufferCapacity_(JNIEnv *e, jobject b)
+{
+    fobj *o = as_obj(b); (void)e;
+    return o && o->ptr ? o->i[0] : -1;
+}
+
 static jmethodID FromReflectedMethod_(JNIEnv *e, jobject m)
 {
     fobj *o = as_obj(m); (void)e;
@@ -1087,6 +1107,7 @@ void ecd_jni_init(void)
     SET(ThrowNew); SET(Throw); SET(FatalError);
     SET(RegisterNatives); SET(UnregisterNatives); SET(GetObjectRefType);
     SET(FromReflectedMethod); SET(FromReflectedField);
+    SET(GetDirectBufferAddress); SET(GetDirectBufferCapacity);
     t->DeleteGlobalRef = DeleteRef_;
     t->DeleteLocalRef = DeleteRef_;
     t->DeleteWeakGlobalRef = DeleteRef_;

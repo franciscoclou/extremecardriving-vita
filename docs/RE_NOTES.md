@@ -459,3 +459,25 @@ JoystickButton0) made every release of the gas "click" the selected
 widget, i.e. the last-touched HUD button (the reset button, say). Only
 Start is sent as a key now (BACK = Escape); everything else goes through
 `src/game/pad.c`.
+
+## Audio (2026-12-21, milestone 7, running on the Vita)
+
+libunity's FMOD outputs through Java's `org.fmod.FMODAudioDevice`
+(classes.dex): UnityPlayer's resume path (`UnityPlayer.g()`) creates it
+and calls `start()` -> `fmodInitJni()` on the caller, then a thread that
+waits for `isInitialized()`, builds an AudioTrack from `fmodGetInfo` and
+loops `fmodProcess(direct ByteBuffer)` -> `AudioTrack.write`.
+
+- `fmodGetInfo(i)` (0x5e7cf8): -1 until FMOD's output object exists
+  (global at the literal 0x5e7d18), then via 0x5e7c84: 0 = sample rate
+  (system+0x55c), 1 = DSP buffer length in frames, 2 = number of DSP
+  buffers, 3 = 1. On the Vita: 24000 Hz, 512 frames x 4, about 2 s
+  after start.
+- `fmodProcess(bb)` (0x5e7d88): only `GetDirectBufferAddress` (env slot
+  0x398), never the capacity; mixes one DSP buffer, 16-bit stereo.
+- FMOD calls back `FMODAudioDevice.audioTrackInitialized()V` once (a
+  notify on Android; nothing to do here).
+
+`src/platform/audio.c` does the same with a fake device object, a fake
+direct ByteBuffer (`ecd_jni_direct_buffer`, unity_jni.c) and an
+sceAudioOut BGM port (grain 512) on its own thread.

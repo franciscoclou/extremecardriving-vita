@@ -27,6 +27,8 @@ jstring ecd_jni_new_string(const char *s);
 /* A native the libraries registered with RegisterNatives, or NULL.
  * cls may be NULL to match any class. */
 void *ecd_jni_native(const char *cls, const char *name);
+/* A fake direct java/nio/ByteBuffer over mem (GetDirectBufferAddress). */
+jobject ecd_jni_direct_buffer(void *mem, int capacity);
 /* 1 once if Java was asked to resize the surface since the last call. */
 int ecd_jni_take_resize(void);
 
