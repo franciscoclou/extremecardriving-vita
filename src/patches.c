@@ -43,3 +43,27 @@ int ecd_patch_libmono(const so_module *mono)
     so_flush_caches(mono);
     return failed ? -1 : 0;
 }
+
+int ecd_unity_disable_dynamic_batching(const so_module *unity)
+{
+    /* libunity+0x283de8 is GetManagerFromContext(10), the BuildSettings
+     * (push {fp, lr}; mov r0, #10; bl ...). Its byte at +0x43 is
+     * enableDynamicBatching, read by the batch renderer FUN_0018970c.
+     * Dynamic batching transforms small meshes' vertices on the CPU every
+     * frame; at 444 MHz that cost ~1.3 ms a frame more than the extra
+     * ~13 draw calls it saves (measured driving, 2026-12-21). */
+    const uint32_t *f = (const uint32_t *)(unity->load_addr + 0x283de8);
+    if (f[0] != 0xe92d4800 || f[1] != 0xe3a0000a) {
+        LOGE("patch dynamic batching: %s+0x283de8 is %08x %08x; not applied",
+             unity->soname, (unsigned)f[0], (unsigned)f[1]);
+        return -1;
+    }
+    uint8_t *settings = ((uint8_t *(*)(void))(uintptr_t)f)();
+    if (!settings || settings[0x43] > 1) {
+        LOGE("patch dynamic batching: unexpected BuildSettings %p", settings);
+        return -1;
+    }
+    settings[0x43] = 0;
+    LOGI("patch dynamic batching: off (BuildSettings %p)", settings);
+    return 0;
+}

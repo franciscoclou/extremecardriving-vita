@@ -194,7 +194,10 @@ static void run_unity(void)
         if (frame < 5 || (frame < 600 && frame % 60 == 0))
             LOGI("nativeRender #%u -> %d in %u ms", frame, r,
                  (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
-        if (frame == 0) log_free_memory("after the first nativeRender");
+        if (frame == 0) {
+            log_free_memory("after the first nativeRender");
+            ecd_unity_disable_dynamic_batching(&s_mods[2]);   /* BuildSettings exist now */
+        }
         frame++;
     }
 }

@@ -7,4 +7,8 @@
  * Returns -1 if any preimage did not match. */
 int ecd_patch_libmono(const so_module *mono);
 
+/* Clears BuildSettings.enableDynamicBatching in libunity 4.7.2f1. Call
+ * on the game thread once the first nativeRender has returned. */
+int ecd_unity_disable_dynamic_batching(const so_module *unity);
+
 #endif /* ECD_PATCHES_H */
