@@ -30,6 +30,7 @@
 #include <zlib.h>
 
 #include "game/prof.h"
+#include "android/mono_tune.h"
 
 extern void __cxa_begin_cleanup(void);
 extern void __cxa_call_unexpected(void);
@@ -473,6 +474,8 @@ const so_default_dynlib ecd_dynlib[] = {
     /* Sockets (offline stubs) */
     { "socket",       (uintptr_t)&bionic_socket },
     { "connect",      (uintptr_t)&bionic_connect },
+    /* libunity -> Mono's JIT optimization flags (mono_tune.c) */
+    { "mono_set_defaults", (uintptr_t)&ecd_mono_set_defaults },
 #ifndef ECD_RELEASE
     /* libunity -> scripts, timed (game/prof.c); libmono does not import it */
     { "mono_runtime_invoke", (uintptr_t)&ecd_prof_runtime_invoke },

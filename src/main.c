@@ -19,6 +19,7 @@
 #include "android/dynlib.h"
 #include "android/input.h"
 #include "game/pad.h"
+#include "android/mono_tune.h"
 #include "game/prof.h"
 #include "game/impcount.h"
 #include "android/emutls.h"
@@ -487,6 +488,7 @@ int main(void)
                       "Run make_game_data.py again on the 4.17.6 APK.");
             mono_gc_vita_bind_libmono(&s_mods[0]);
             ecd_pad_bind(libmono_sym);
+            ecd_mono_tune_bind(libmono_sym);
 #ifndef ECD_RELEASE
             ecd_prof_bind(libmono_sym);
 #endif
