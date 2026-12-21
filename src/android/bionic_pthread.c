@@ -131,6 +131,8 @@ typedef struct {
     void *arg;
 } bs_thread_arg;
 
+static void run_key_destructors(void);
+
 static void *bs_pthread_entry(void *opaque) {
     bs_thread_arg data = *(bs_thread_arg *)opaque;
     free(opaque);
@@ -139,6 +141,7 @@ static void *bs_pthread_entry(void *opaque) {
     sceKernelChangeThreadCpuAffinityMask(tid, SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
     bs_gc_register_thread((int)tid, pthread_self());
     void *res = data.start(data.arg);
+    run_key_destructors();
     bs_gc_unregister_thread((int)tid);
     ecd_tls_thread_exit();
     return res;
@@ -186,6 +189,7 @@ static void run_cleanup_handlers(void);
  * GC_push_all_stack, 2026-12-21). */
 void bionic_pthread_exit(void *retval) {
     run_cleanup_handlers();
+    run_key_destructors();
     bs_gc_unregister_thread((int)sceKernelGetThreadId());
     ecd_tls_thread_exit();
     pthread_exit(retval);
@@ -389,10 +393,77 @@ int bionic_pthread_cond_broadcast(bionic_cond_t *cond) {
     return 0;
 }
 
-int bionic_pthread_key_create(pthread_key_t *key, void (*destructor)(void *)) { return pthread_key_create(key, destructor); }
-int bionic_pthread_key_delete(pthread_key_t key) { return pthread_key_delete(key); }
-void *bionic_pthread_getspecific(pthread_key_t key) { return pthread_getspecific(key); }
-int bionic_pthread_setspecific(pthread_key_t key, const void *value) { return pthread_setspecific(key, value); }
+/* Thread-specific data for the libraries. pthread-embedded's
+ * pthread_getspecific costs 0.22 us, and libmono and libunity call it
+ * ~2,500 times a frame. These keys keep each thread's values in one
+ * __thread block (emutls.c), so a lookup is a thread-id hash probe.
+ * A key's generation changes when it is created, so a value a thread
+ * stored under an earlier key with the same number reads as NULL.
+ * Destructors run when one of our pthreads ends (bs_pthread_entry,
+ * bionic_pthread_exit), as POSIX says; threads made otherwise (main,
+ * audio) never end. */
+#define ECD_KEYS 128
+typedef struct { uint32_t gen[ECD_KEYS]; void *val[ECD_KEYS]; } key_block;
+static __thread key_block t_keys;
+static void (*volatile s_key_dtor[ECD_KEYS])(void *);
+static volatile uint32_t s_key_gen[ECD_KEYS];   /* odd = in use */
+static volatile int s_key_lock;
+
+int bionic_pthread_key_create(pthread_key_t *key, void (*destructor)(void *)) {
+    int rc = EAGAIN;
+    while (__atomic_exchange_n(&s_key_lock, 1, __ATOMIC_ACQUIRE)) sceKernelDelayThread(10);
+    for (int k = 0; k < ECD_KEYS; k++) {
+        if (!(s_key_gen[k] & 1)) {
+            s_key_dtor[k] = destructor;
+            __atomic_store_n(&s_key_gen[k], s_key_gen[k] + 1, __ATOMIC_RELEASE);
+            *key = (pthread_key_t)k;
+            rc = 0;
+            break;
+        }
+    }
+    __atomic_store_n(&s_key_lock, 0, __ATOMIC_RELEASE);
+    return rc;
+}
+
+int bionic_pthread_key_delete(pthread_key_t key) {
+    unsigned k = (unsigned)key;
+    if (k >= ECD_KEYS || !(s_key_gen[k] & 1)) return EINVAL;
+    s_key_dtor[k] = NULL;
+    __atomic_store_n(&s_key_gen[k], s_key_gen[k] + 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+void *bionic_pthread_getspecific(pthread_key_t key) {
+    unsigned k = (unsigned)key;
+    key_block *t = &t_keys;
+    if (k >= ECD_KEYS || t->gen[k] != s_key_gen[k]) return NULL;
+    return t->val[k];
+}
+
+int bionic_pthread_setspecific(pthread_key_t key, const void *value) {
+    unsigned k = (unsigned)key;
+    key_block *t = &t_keys;
+    if (k >= ECD_KEYS || !(s_key_gen[k] & 1)) return EINVAL;
+    t->gen[k] = s_key_gen[k];
+    t->val[k] = (void *)value;
+    return 0;
+}
+
+/* Run the calling thread's key destructors (up to 4 rounds, as bionic). */
+static void run_key_destructors(void) {
+    key_block *t = &t_keys;
+    for (int round = 0; round < 4; round++) {
+        int any = 0;
+        for (int k = 0; k < ECD_KEYS; k++) {
+            void (*d)(void *) = s_key_dtor[k];
+            void *v = t->val[k];
+            if (!v || t->gen[k] != s_key_gen[k]) continue;
+            t->val[k] = NULL;
+            if (d) { d(v); any = 1; }
+        }
+        if (!any) break;
+    }
+}
 
 static __thread bionic_cleanup_t *t_cleanup_top = NULL;
 void bionic_pthread_cleanup_push(bionic_cleanup_t *c, void (*routine)(void *), void *arg) {
