@@ -17,6 +17,7 @@
 #include "android/bionic_io.h"
 #include "android/bionic_sys.h"
 #include "android/dynlib.h"
+#include "android/input.h"
 #include "android/mono_gc_vita.h"
 #include "jni/unity_jni.h"
 #include "loader/so_util.h"
@@ -162,6 +163,7 @@ static void run_unity(void)
     if (!recreate || !resize || !resume || !focus || !render)
         fatal("libunity did not register its render natives");
 
+    ecd_input_init();
     LOGI("UnityPlayer.nativeRecreateGfxState(surface)");
     recreate(env, player, ecd_jni_new_object("android/view/Surface"));
     LOGI("UnityPlayer.nativeResize(960, 544, 960, 544)");
@@ -175,6 +177,7 @@ static void run_unity(void)
     for (;;) {
         uint64_t t0 = sceKernelGetProcessTimeWide();
         jboolean r;
+        ecd_input_poll();
         if (ecd_jni_take_resize()) {
             LOGI("surfaceChanged: nativeResize(960, 544, 960, 544) before frame %u", frame);
             resize(env, player, 960, 544, 960, 544);

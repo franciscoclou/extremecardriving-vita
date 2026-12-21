@@ -7,6 +7,7 @@
 #include "platform/platform.h"
 #include "android/dynlib.h"
 #include "android/gles.h"
+#include "android/input.h"
 #include "android/bionic_errno.h"
 #include "android/bionic_io.h"
 #include "android/bionic_pthread.h"
@@ -509,11 +510,13 @@ const so_default_dynlib *ecd_dynlib_all(int *size_bytes)
         int a = ecd_dynlib_size / (int)sizeof(so_default_dynlib);
         int b = ecd_gles_dynlib_size / (int)sizeof(so_default_dynlib);
         int c = ecd_ndk_dynlib_size / (int)sizeof(so_default_dynlib);
-        s_all = malloc((size_t)(a + b + c) * sizeof(so_default_dynlib));
+        int d = ecd_input_dynlib_size / (int)sizeof(so_default_dynlib);
+        s_all = malloc((size_t)(a + b + c + d) * sizeof(so_default_dynlib));
         memcpy(s_all, ecd_dynlib, (size_t)a * sizeof(so_default_dynlib));
         memcpy(s_all + a, ecd_gles_dynlib, (size_t)b * sizeof(so_default_dynlib));
         memcpy(s_all + a + b, ecd_ndk_dynlib, (size_t)c * sizeof(so_default_dynlib));
-        s_all_n = a + b + c;
+        memcpy(s_all + a + b + c, ecd_input_dynlib, (size_t)d * sizeof(so_default_dynlib));
+        s_all_n = a + b + c + d;
     }
     if (size_bytes) *size_bytes = s_all_n * (int)sizeof(so_default_dynlib);
     return s_all;
