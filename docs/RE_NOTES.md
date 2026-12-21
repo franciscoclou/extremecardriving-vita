@@ -555,3 +555,118 @@ FUN_002a05e0 (libunity 4.7.2f1, this build) is PlayerLoop: it logs
 "PlayerLoop called recursively!" (string at 0x97e700). Release build:
 no profiler labels, so its phases have to be timed by hooking its
 callees.
+
+## Performance, second pass (2026-12-21, measured on the Vita)
+
+Result: free mode 58-60 fps while driving (was ~53-57), a GC pause about
+every 90 s instead of every ~10 s, menu at ~15.0 s after launch (was
+~22.3 s at the start of the pass).
+
+### Multithreaded rendering (on)
+
+libunity+0x1fa814 creates the GfxDevice. Its device flags: bit 0 =
+threaded client, bit 2 = direct device. Threaded is chosen when
+PlayerSettings m_MobileMTRendering (+0x75, read by the getter at
+0x2a4498, its only caller) is set, android_getCpuCount() > 1 and not
+batch mode; global 0xa64250 overrides (1 force threaded, 2 force
+direct). The game ships with it off. src/patches.c makes the getter
+return 1 (`ldrb r0,[r0,#0x75]` -> `mov r0,#1`): the GLES2 device runs
+on Unity's UnityGfxDeviceWorker thread. Driving: 58-60 fps, frames over
+16 ms per 5 s 111-249 -> 4-41; the render thread is busy 6-10 ms a
+frame. Consequence: eglSwapBuffers and every GL call run on that thread,
+which Mono does not know; per-frame hooks that call Mono belong in the
+game loop (main.c), not in eglSwapBuffers.
+
+GL itself was ~3 ms a frame before this (sitprof on every GL import):
+glDrawElements ~1 ms for ~70 draws, glBufferSubData 0.4-0.55 ms,
+glUniformMatrix4fv 0.22 ms (~90), glBindBuffer 0.2 ms (~140). The rest of
+the render time is Unity's C++.
+
+### Boehm GC frequency (libmono)
+
+min_bytes_allocd (libmono+0x2bcb30): a collection starts once
+(stack + root size + live) / GC_free_space_divisor bytes were
+allocated. GC_free_space_divisor is .data at 0x3b22e0 (= 3), followed by
+GC_time_limit at 0x3b22e4 (= 50); GOT base for that function 0x3adc04.
+Roots include libunity's whole RW segment (1.7 MB), which is most of the
+25 ms of marking. Divisor 1: one 35 ms collection in ~95 s of driving
+instead of eight of 28 ms; heap 3.6 -> 8.9 MB.
+
+Boehm reads GC_INITIAL_HEAP_SIZE, GC_MAXIMUM_HEAP_SIZE, GC_PRINT_STATS
+and the like from the environment, but not GC_FREE_SPACE_DIVISOR.
+
+### Start-up structure (libunity)
+
+- nativeRender 0x3df824 (setjmp) -> 0x3d39b4.
+- Frame 0, FUN_003d2fe0: 0x208ba4 (mono_jit_init_version, 0.4 s),
+  0x3cf304 (eglInitialize), 0x29f388 -> 0xc5de4 loads the 17 global
+  managers through 0xbd460 (#6 MonoManager 1.3 s, #13 ResourceManager
+  0.4 s), 0x1fa814 (GfxDevice, above).
+- Frame 1: 0x3ea920 shows Unity's splash (0x3eaa1c draws it, 0x22109c
+  loads its texture); 0x29f9b0 -> 0x29f5c0 -> 0x29f910 is the level-load
+  wait loop: 0x2a2030 integrates, 0x2f6424 is "has objects to integrate"
+  (lock +0x8c, list +0xf4); when that is 0 it nanosleeps 0.02 s
+  (DAT_0029f9a8) through 0x319b80. 0x319a38/0x319a78/0x319a68 are mutex
+  trylock/lock/unlock wrappers. *0x2a2cbc is scene activation
+  (Awake/Start, ~2 s). The loading thread is the critical path (~3.9 s
+  CPU, mostly Mono metadata work, plus reads).
+- Frame 2 onward: PlayerLoop 0x2a05e0.
+- Per frame: render 0x2a02dc -> camera loop 0x10c1fc: cull 0xee11c
+  (~2.2 ms), render 0xef7e4. GfxDevice present 0x1fcc28. DrawVBO
+  0x3a5f80 -> draw 0x3a444c, which called gettimeofday at 0x3a4750 and
+  0x3a4780 around glDrawElements for an unused statistic (now NOPs).
+
+Fixes in this pass, all in src/: OBB read cache across boots
+(bionic_io.c, `game.obb.rcache`: start-up OBB I/O 1752 -> 72 ms);
+0x2f6424 hooked to sleep 200 us when it has work (main thread CPU in the
+wait loop 7.7 -> 2.8 s); vitaGL's boot splash ended without its 1 s
+fade (custom splash callback; giving vitaGL init/term callbacks too hung
+frame 1); vitaGL initialised on a thread from boot (frame 0 3.7 ->
+2.7 s); pthread keys cached in kernel TLS slot 0x8A (checked free at
+boot; newlib uses 0x89; slot n is at TPIDRURO + 4n): getspecific 0.21 ->
+0.15 us.
+
+### IL patches (src/game/ilpatch.c)
+
+MethodDef rows of Mono's in-memory Assembly-CSharp are pointed at the
+empty body at RVA 0x4450 (AmazonServiceClient.Initialize, token
+0x060000c2): RemoteConfiguration.RequestConfigurationFile (0x06003cbf,
+row at 0x17091a, RVA 0xe3bc4) and Amazon.UnityInitializer.Awake
+(0x060009fd, 0x137776, RVA 0x1daf4). Methods compiled at boot 3362 ->
+2080.
+
+### JIT (libmono) and the warm-up thread
+
+Start-up compiles ~2900 methods, ~2 ms each, 5.5 s on the game thread by
+the first drive. Spread over hundreds of classes: DateTime 172 ms,
+NGUIText 160, GooglePlayGames NativeClient 138, CarVisuals 117, String
+116, SimpleCollator 110, UIPanel 99, ... (monoprof class report).
+Removing optimisation flags saved only ~15%.
+
+- mono_jit_compile_method_inner = FUN_000215c4; it calls
+  mini_method_compile (0x1edf0) at 0x21a40 with run_cctors = 1
+  (`mov r3,#1` at 0x21a3c). With run_cctors the JIT runs the static
+  constructors of beforefieldinit classes a method touches at compile
+  time, on the compiling thread.
+- mono_profiler_install keeps a list: several profilers can coexist.
+- src/game/jitwarm.c records compiled methods (image + MethodDef token,
+  kept only if mono_get_method gives back the same MonoMethod) and
+  compiles the base-library ones ahead next boot on core 0 below the
+  game thread's priority. Menu ~16.3 -> ~15.0 s.
+- Tried: compiling the whole list ahead. On cores 1-2 it slowed Unity's
+  loader (menu unchanged). On core 0 it gave 14.2 s, but runs game and
+  UnityEngine static constructors on our thread (unsafe). Patching
+  run_cctors to 0 for our thread (as AOT code does) crashed: recursive
+  faults on that thread through our SIGSEGV delivery.
+- A spinlock between threads of different priority can livelock on the
+  Vita (strict priority per core): yield in the loop or go lock-free.
+
+### Checked, nothing to gain
+
+- Mono's /proc/cpuinfo parse (libmono FUN_00112b04): "Processor" line
+  with "(v7" sets ARMv7, "Features" with "thumb" sets Thumb. Ours passes.
+- libunity's android_getCpuFeatures (FUN_000b47a8, state at
+  0xa929f0): family 2 (ARM), 3 cores, features 0x3f (ARMv7, VFPv3, NEON,
+  ...). Unity's NEON vertex paths are in use.
+- AutoQualityChooser picks among QualitySettings levels; this game has
+  only "Fastest".
