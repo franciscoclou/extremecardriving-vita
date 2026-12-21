@@ -8,7 +8,9 @@ Takes the player's own Android APK of Extreme Car Driving Simulator 4.17.6
 port loads from ux0:data/ecds/:
 
     lib/libmono.so lib/libmain.so lib/libunity.so
-    assets/...     the APK's assets/ tree (Unity's bin/Data and the rest)
+    game.obb       the APK's assets/ tree as an uncompressed zip: Unity
+                   reads its data only through its APK/OBB zip layer
+    assets/bin/Data/Managed/...  the C# assemblies, loose, for Mono
 
 The libraries are checked against the SHA-256 of the 4.17.6 build: the
 loader's patches are written for exactly those bytes, so any other build
@@ -64,6 +66,26 @@ def sha256(src, name):
     return h.hexdigest()
 
 
+def write_obb(src, names, path):
+    """A zip of every assets/ entry, STORED, with each entry's data aligned
+    to 16 bytes (the way zipalign pads the extra field), so Unity can read
+    entries in place instead of inflating them into memory."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=False) as z:
+        for name in names:
+            info = zipfile.ZipInfo(name, date_time=(2018, 9, 27, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED
+            info.create_system = 0
+            header_end = z.fp.tell() + 30 + len(name.encode())
+            pad = (-(header_end + 4)) % 16
+            # 0xd935 is zipalign's padding id; 4 bytes of id+size, then pad
+            info.extra = (0xD935).to_bytes(2, "little") + pad.to_bytes(2, "little") + b"\0" * pad
+            with src.open(name) as f:
+                z.writestr(info, f.read())
+    os.replace(tmp, path)
+
+
 def copy(src, name, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     with src.open(name) as f, open(dst, "wb") as out:
@@ -96,14 +118,16 @@ def main(argv):
     for name in sorted(names):
         if name in EXPECTED and name.startswith("lib/"):
             dst = os.path.join(out, "lib", os.path.basename(name))
-        elif name.startswith("assets/"):
+        elif name.startswith("assets/bin/Data/Managed/"):
             dst = os.path.join(out, *name.split("/"))
         else:
             continue
         copy(src, name, dst)
         count += 1
+    assets = sorted(n for n in names if n.startswith("assets/"))
+    write_obb(src, assets, os.path.join(out, "game.obb"))
     os.makedirs(os.path.join(out, "files"), exist_ok=True)
-    print(f"wrote {count} files to {out}")
+    print(f"wrote {count} files and game.obb ({len(assets)} entries) to {out}")
     return 0
 
 

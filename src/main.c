@@ -31,6 +31,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/power.h>
 
 #include <stdarg.h>
@@ -82,10 +83,12 @@ static void log_free_memory(const char *when)
  * (docs/RE_NOTES.md, "Java start-up order"): the libraries' JNI_OnLoad
  * register their natives, then the UnityPlayer constructor calls
  * initJni(activity), nativeFile(<APK path>), nativeInitWWW(WWW.class) and
- * nativeSetDefaultDisplay(0). nativeFile also accepts a directory and
- * chdir()s into it; we give it the data root, where the APK's assets/
- * already sit unpacked (the APK deflates every data file, which Unity
- * would inflate whole into memory). */
+ * nativeSetDefaultDisplay(0). Unity reads its data only through its
+ * APK/OBB zip layer (libunity FUN_003cee7c): with a directory (nativeFile
+ * chdir()s into one) the first level's splash.png came back NULL and
+ * frame 1 crashed. So nativeFile gets game.obb, the APK's assets/ as an
+ * uncompressed zip made by make_game_data.py; bionic_io serves .obb opens
+ * as virtual fds over one backing file. */
 typedef jint (*jni_onload_fn)(JavaVM *, void *);
 typedef void (*n_obj_fn)(JNIEnv *, jobject, jobject);
 typedef void (*n_int_fn)(JNIEnv *, jobject, jint);
@@ -122,8 +125,8 @@ static int start_unity(void)
 
     LOGI("UnityPlayer.initJni(activity)");
     init_jni(env, player, ecd_jni_activity());
-    LOGI("UnityPlayer.nativeFile(\"/\")");
-    native_file(env, player, ecd_jni_new_string("/"));
+    LOGI("UnityPlayer.nativeFile(\"/game.obb\")");
+    native_file(env, player, ecd_jni_new_string("/game.obb"));
     LOGI("UnityPlayer.nativeInitWWW(WWW.class)");
     init_www(env, player, (jobject)ecd_jni_find_class("com/unity3d/player/WWW"));
     LOGI("UnityPlayer.nativeSetDefaultDisplay(0)");
@@ -248,8 +251,17 @@ static void exception_handler(KuKernelExceptionContext *ctx)
         /* A cheap backtrace: every stack word that points into a library,
          * plus odd (Thumb return) addresses inside the eboot. */
         const uint32_t *sp = (const uint32_t *)ctx->sp;
-        int i, shown = 0;
-        for (i = 0; i < 256 && shown < 20; i++) {
+        int i, n = 256, shown = 0;
+        /* stop at the top of the thread's stack: reading past it faulted
+         * inside this handler on 2026-12-21 */
+        SceKernelThreadInfo ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.size = sizeof(ti);
+        if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &ti) >= 0 && ti.stack) {
+            uint32_t top = (uint32_t)ti.stack + (uint32_t)ti.stackSize;
+            if (ctx->sp < top && (top - ctx->sp) / 4 < (uint32_t)n) n = (int)((top - ctx->sp) / 4);
+        }
+        for (i = 0; i < n && shown < 20; i++) {
             if (so_find_module_by_addr(sp[i]) || ((sp[i] & 1) && in_eboot(sp[i]))) {
                 log_addr("stack", sp[i]);
                 shown++;
@@ -322,6 +334,11 @@ int main(void)
             fatal("%s is missing.\n\n"
                   "Copy the game data (game_out/) to %s/.", path, ECD_DATA_DIR);
     }
+    snprintf(path, sizeof(path), "%s/game.obb", ECD_DATA_DIR);
+    if (!file_exists(path))
+        fatal("%s is missing.\n\n"
+              "Run make_game_data.py again (it now writes game.obb) and copy "
+              "game_out/ to %s/.", path, ECD_DATA_DIR);
 
     find_eboot_base();
     install_exception_handlers();
