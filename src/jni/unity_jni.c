@@ -395,6 +395,37 @@ M(m_showVideo)
 }
 M(m_kill)              { UNUSED; LOGW("[JNI] UnityPlayer.kill() -- the game asked to quit"); return V_(); }
 
+/* com.unity3d.player.ReflectionHelper: AndroidJNIHelper.GetMethodID & co.
+ * ask Java for a java.lang.reflect.Method/Field/Constructor and turn it into
+ * an ID with FromReflectedMethod/Field. Our reflected objects just carry the
+ * slot in ptr. */
+static jmethodID get_method(jclass clazz, const char *name, const char *sig, int is_static);
+static jfieldID get_field(jclass clazz, const char *name, const char *sig, int is_static);
+M(m_refGetMethod)
+{
+    char n[64], sg[192]; fobj *o; (void)thiz;
+    cstr(a[1].l, n, sizeof(n)); cstr(a[2].l, sg, sizeof(sg));
+    o = new_obj("java/lang/reflect/Method");
+    o->ptr = (void *)get_method((jclass)a[0].l, n, sg, a[3].z);
+    return L_(o);
+}
+M(m_refGetField)
+{
+    char n[64], sg[128]; fobj *o; (void)thiz;
+    cstr(a[1].l, n, sizeof(n)); cstr(a[2].l, sg, sizeof(sg));
+    o = new_obj("java/lang/reflect/Field");
+    o->ptr = (void *)get_field((jclass)a[0].l, n, sg, a[3].z);
+    return L_(o);
+}
+M(m_refGetCtor)
+{
+    char sg[192]; fobj *o; (void)thiz;
+    cstr(a[1].l, sg, sizeof(sg));
+    o = new_obj("java/lang/reflect/Constructor");
+    o->ptr = (void *)get_method((jclass)a[0].l, "<init>", sg, 0);
+    return L_(o);
+}
+
 typedef struct {
     const char *cls;    /* NULL: any class */
     const char *name;
@@ -404,6 +435,9 @@ typedef struct {
 
 static const mimpl k_methods[] = {
     /* Context, Activity, UnityPlayer (Unity asks the activity or the player) */
+    { "com/unity3d/player/ReflectionHelper", "getMethodID", NULL, m_refGetMethod },
+    { "com/unity3d/player/ReflectionHelper", "getFieldID", NULL, m_refGetField },
+    { "com/unity3d/player/ReflectionHelper", "getConstructorID", NULL, m_refGetCtor },
     { NULL, "getPackageName",       "()Ljava/lang/String;", m_getPackageName },
     { NULL, "getPackageCodePath",   "()Ljava/lang/String;", m_getPackageCodePath },
     { NULL, "getPackageResourcePath","()Ljava/lang/String;", m_getPackageCodePath },
@@ -990,6 +1024,19 @@ static jint RegisterNatives_(JNIEnv *e, jclass c, const JNINativeMethod *m, jint
 }
 static jint UnregisterNatives_(JNIEnv *e, jclass c) { (void)e; (void)c; return 0; }
 
+static jmethodID FromReflectedMethod_(JNIEnv *e, jobject m)
+{
+    fobj *o = as_obj(m); (void)e;
+    if (!o || !o->ptr) LOGW("[JNI] FromReflectedMethod on %s", class_of(m));
+    return o ? (jmethodID)o->ptr : NULL;
+}
+static jfieldID FromReflectedField_(JNIEnv *e, jobject f)
+{
+    fobj *o = as_obj(f); (void)e;
+    if (!o || !o->ptr) LOGW("[JNI] FromReflectedField on %s", class_of(f));
+    return o ? (jfieldID)o->ptr : NULL;
+}
+
 void *ecd_jni_native(const char *cls, const char *name)
 {
     for (int i = 0; i < s_n_natives; i++)
@@ -1023,6 +1070,7 @@ void ecd_jni_init(void)
     SET(FindClass); SET(GetObjectClass); SET(GetSuperclass); SET(IsInstanceOf); SET(IsAssignableFrom);
     SET(ThrowNew); SET(Throw); SET(FatalError);
     SET(RegisterNatives); SET(UnregisterNatives); SET(GetObjectRefType);
+    SET(FromReflectedMethod); SET(FromReflectedField);
     t->DeleteGlobalRef = DeleteRef_;
     t->DeleteLocalRef = DeleteRef_;
     t->DeleteWeakGlobalRef = DeleteRef_;
