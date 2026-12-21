@@ -539,6 +539,9 @@ static uint64_t s_swap_end, s_cpu_sum, s_swap_sum;
 static uint32_t s_cpu_max, s_slow, s_draws, s_draw_sum, s_draw_max;
 
 static uint64_t s_draw_us, s_upload_us, s_upload_bytes;
+/* Upload detail: glBufferData calls (and with NULL data), glBufferSubData. */
+static uint32_t s_bd_n, s_bd_null, s_bsd_n;
+static uint64_t s_bd_us, s_bsd_us;
 #define T0() uint64_t t0_ = sceKernelGetProcessTimeWide()
 #define T1(acc) (acc) += sceKernelGetProcessTimeWide() - t0_
 
@@ -561,14 +564,42 @@ static void w_glBufferData(GLenum t, GLsizeiptr size, const void *data, GLenum u
     T0();
     glBufferData(t, size, data, usage);
     s_upload_bytes += (uint64_t)size;
+    s_bd_n++;
+    if (!data) s_bd_null++;
     T1(s_upload_us);
+    s_bd_us += sceKernelGetProcessTimeWide() - t0_;
 }
+
+/* Unity 4.7 updates its dynamic meshes' VBOs and IBOs (UI, particles,
+ * ...) with glBufferSubData at offset 0, writing a prefix of the buffer,
+ * and then draws only that prefix (~20-25 calls a frame while driving).
+ * When the buffer was drawn in the last 4 frames, vitaGL's SubData
+ * allocates a new copy of the whole buffer and fills it from the old
+ * one, reading uncached GPU memory: ~85 us a call, ~1.8 ms a frame for
+ * ~50 KB of data (measured on the Vita 2026-12-21). An update at offset
+ * 0 instead orphans the buffer (glBufferData with no data: a fresh
+ * allocation, the old one is freed once the GPU is done with it) and
+ * writes the prefix into it. The bytes past the prefix are left
+ * undefined, which is fine because Unity never draws them. */
 static void w_glBufferSubData(GLenum t, GLintptr off, GLsizeiptr size, const void *data)
 {
     T0();
-    glBufferSubData(t, off, size, data);
+    if (off == 0) {
+        GLint whole = 0;
+        glGetBufferParameteriv(t, GL_BUFFER_SIZE, &whole);
+        if ((GLint)size >= whole) {
+            glBufferData(t, size, data, GL_STREAM_DRAW);
+        } else {
+            glBufferData(t, whole, NULL, GL_STREAM_DRAW);
+            glBufferSubData(t, 0, size, data);   /* in place: the buffer is unused */
+        }
+    } else {
+        glBufferSubData(t, off, size, data);
+    }
     s_upload_bytes += (uint64_t)size;
+    s_bsd_n++;
     T1(s_upload_us);
+    s_bsd_us += sceKernelGetProcessTimeWide() - t0_;
 }
 
 static EGLBoolean e_eglSwapBuffers(EGLDisplay d, EGLSurface s)
@@ -603,6 +634,11 @@ static EGLBoolean e_eglSwapBuffers(EGLDisplay d, EGLSurface s)
              s_swap_sum / 1000.0 / n, s_draw_sum / n, s_draw_max, s_draw_us / 1000.0 / n,
              s_upload_us / 1000.0 / n, (unsigned)(s_upload_bytes / 1024 / n),
              s_shaders_ok, s_programs_ok);
+        LOGI("GL: uploads/frame: BufferData %.1f (%.1f NULL) %.2f ms; BufferSubData %.1f %.2f ms",
+             s_bd_n / (double)n, s_bd_null / (double)n, s_bd_us / 1000.0 / n,
+             s_bsd_n / (double)n, s_bsd_us / 1000.0 / n);
+        s_bd_n = s_bd_null = s_bsd_n = 0;
+        s_bd_us = s_bsd_us = 0;
         s_draw_us = s_upload_us = s_upload_bytes = 0;
         s_window_start = now;
         s_window_frames = 0;
