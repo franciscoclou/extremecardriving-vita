@@ -403,8 +403,47 @@ int bionic_pthread_cond_broadcast(bionic_cond_t *cond) {
  * bionic_pthread_exit), as POSIX says; threads made otherwise (main,
  * audio) never end. */
 #define ECD_KEYS 128
-typedef struct { uint32_t gen[ECD_KEYS]; void *val[ECD_KEYS]; } key_block;
+typedef struct { int tid; uint32_t gen[ECD_KEYS]; void *val[ECD_KEYS]; } key_block;
 static __thread key_block t_keys;
+
+/* Faster still: the address of the calling thread's block is cached in
+ * kernel TLS slot 0x8A (newlib uses 0x89; nothing else in the SDK libs
+ * uses either). The Vita keeps a thread's TLS slots at TPIDRURO + 4 *
+ * slot; that is checked against sceKernelGetTLSAddr at boot, and the
+ * cache is used only if it holds. A stale pointer (a new thread whose
+ * TLS area held an old thread's value) fails the tid check. */
+#define ECD_KEYS_SLOT 0x8A
+static int s_tp_ok;
+
+static inline uintptr_t tp_read(void)
+{
+    uintptr_t v;
+    __asm__ volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(v));
+    return v;
+}
+
+void ecd_pthread_keys_init(void)
+{
+    uintptr_t tp = tp_read();
+    s_tp_ok = sceKernelGetTLSAddr(ECD_KEYS_SLOT) == (void *)(tp + 4 * ECD_KEYS_SLOT) &&
+              sceKernelGetTLSAddr(0x89) == (void *)(tp + 4 * 0x89) &&
+              *(void **)(tp + 4 * ECD_KEYS_SLOT) == NULL;
+}
+
+static inline key_block *my_keys(void)
+{
+    int tid = sceKernelGetThreadId();
+    if (__builtin_expect(s_tp_ok, 1)) {
+        key_block **slot = (key_block **)(tp_read() + 4 * ECD_KEYS_SLOT);
+        key_block *t = *slot;
+        if (__builtin_expect(t && t->tid == tid, 1)) return t;
+        t = &t_keys;
+        t->tid = tid;
+        *slot = t;
+        return t;
+    }
+    return &t_keys;
+}
 static void (*volatile s_key_dtor[ECD_KEYS])(void *);
 static volatile uint32_t s_key_gen[ECD_KEYS];   /* odd = in use */
 static volatile int s_key_lock;
@@ -435,15 +474,16 @@ int bionic_pthread_key_delete(pthread_key_t key) {
 
 void *bionic_pthread_getspecific(pthread_key_t key) {
     unsigned k = (unsigned)key;
-    key_block *t = &t_keys;
+    key_block *t = my_keys();
     if (k >= ECD_KEYS || t->gen[k] != s_key_gen[k]) return NULL;
     return t->val[k];
 }
 
 int bionic_pthread_setspecific(pthread_key_t key, const void *value) {
     unsigned k = (unsigned)key;
-    key_block *t = &t_keys;
+    key_block *t;
     if (k >= ECD_KEYS || !(s_key_gen[k] & 1)) return EINVAL;
+    t = my_keys();
     t->gen[k] = s_key_gen[k];
     t->val[k] = (void *)value;
     return 0;
@@ -451,7 +491,7 @@ int bionic_pthread_setspecific(pthread_key_t key, const void *value) {
 
 /* Run the calling thread's key destructors (up to 4 rounds, as bionic). */
 static void run_key_destructors(void) {
-    key_block *t = &t_keys;
+    key_block *t = my_keys();
     for (int round = 0; round < 4; round++) {
         int any = 0;
         for (int k = 0; k < ECD_KEYS; k++) {
@@ -463,6 +503,7 @@ static void run_key_destructors(void) {
         }
         if (!any) break;
     }
+    if (s_tp_ok) *(key_block **)(tp_read() + 4 * ECD_KEYS_SLOT) = NULL;
 }
 
 static __thread bionic_cleanup_t *t_cleanup_top = NULL;

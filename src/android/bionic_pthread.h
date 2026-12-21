@@ -26,6 +26,8 @@ typedef struct {
     int32_t  sched_priority;
 } bionic_pthread_attr_t;
 
+/* Enables the TLS-slot cache of pthread keys if the Vita layout checks out. */
+void ecd_pthread_keys_init(void);
 int bionic_pthread_create(pthread_t *thread, const bionic_pthread_attr_t *attr, void *(*start)(void *), void *arg);
 int bionic_pthread_join(pthread_t thread, void **retval);
 int bionic_pthread_detach(pthread_t thread);

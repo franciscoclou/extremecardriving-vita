@@ -28,6 +28,7 @@
 #include "android/emutls.h"
 #include "platform/audio.h"
 #include "android/mono_gc_vita.h"
+#include "android/bionic_pthread.h"
 #include "jni/unity_jni.h"
 #include "loader/so_util.h"
 #include "mono_smoke.h"
@@ -488,6 +489,7 @@ int main(void)
     /* Mono's JIT code and Boehm's heap come from one kubridge RWX arena
      * (mmap is routed there); the GC needs every thread that touches
      * managed memory registered, starting with this one. */
+    ecd_pthread_keys_init();
     mono_gc_vita_init();
     bs_gc_register_thread((int)sceKernelGetThreadId(), pthread_self());
     ecd_gl_init_async();
