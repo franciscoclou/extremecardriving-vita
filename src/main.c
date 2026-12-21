@@ -22,6 +22,7 @@
 #include "android/mono_tune.h"
 #include "game/prof.h"
 #include "game/impcount.h"
+#include "game/sitprof.h"
 #include "android/emutls.h"
 #include "platform/audio.h"
 #include "android/mono_gc_vita.h"
@@ -499,6 +500,7 @@ int main(void)
 #ifndef ECD_RELEASE
     ecd_impcount_bench();
     ecd_tls_selftest();
+    ecd_sitprof_install(&s_mods[2], &s_mods[0]);
     bionic_setenv("GC_PRINT_STATS", "1", 1);   /* Boehm: time and roots of each GC */
 #endif
 

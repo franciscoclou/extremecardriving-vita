@@ -14,6 +14,7 @@
 
 #include "game/prof.h"
 #include "game/impcount.h"
+#include "game/sitprof.h"
 #include "android/mono_gc_vita.h"
 #include "platform/log.h"
 
@@ -183,6 +184,7 @@ void ecd_prof_frame(void)
         gcs = c;
     }
     last = now;
+    ecd_sitprof_frame();
     s_fr_us = s_fr_max_us = 0;
     s_fr_max_method = NULL;
     if (!s_on) return;

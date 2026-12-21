@@ -117,6 +117,8 @@ void ecd_impcount_report(unsigned frames)
         LOGI("BENCH: %-28s %7.3f us/call", label, (double)dt_ / (n));     \
     } while (0)
 
+static __thread int t_bench;
+
 void ecd_impcount_bench(void)
 {
     static pthread_key_t key;
@@ -126,8 +128,8 @@ void ecd_impcount_bench(void)
     struct timespec ts;
     volatile void *sink;
 
-    pthread_key_create(&key, NULL);
-    pthread_setspecific(key, a);
+    bionic_pthread_key_create(&key, NULL);
+    bionic_pthread_setspecific(key, a);
     BENCH("pthread_getspecific", 10000, sink = bionic_pthread_getspecific(key));
     BENCH("gettimeofday", 2000, bionic_gettimeofday(&tv, NULL));
     BENCH("clock_gettime(MONOTONIC)", 2000, bionic_clock_gettime(1, &ts));
@@ -136,7 +138,10 @@ void ecd_impcount_bench(void)
     BENCH("memcpy 64", 10000, memcpy(b, a, 64));
     BENCH("memcpy 256", 10000, memcpy(b, a, 256));
     BENCH("malloc+free 32", 10000, free(bionic_malloc(32)));
+    BENCH("__thread read (emutls)", 10000, sink = (void *)(intptr_t)t_bench);
     BENCH("sceKernelGetThreadId", 10000, sink = (void *)(intptr_t)sceKernelGetThreadId());
+    BENCH("sceKernelGetProcessTimeWide", 10000, sink = (void *)(intptr_t)sceKernelGetProcessTimeWide());
+    BENCH("sceKernelGetProcessTimeLow", 10000, sink = (void *)(intptr_t)sceKernelGetProcessTimeLow());
     (void)sink;
 }
 #endif
