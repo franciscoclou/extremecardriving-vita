@@ -382,3 +382,65 @@ context, and **kubridge resumes with the modified context** (verified
 2026-12-21). Unity logs the exception and the frame continues.
 `mono_jit_info_table_find` + `mono_method_full_name` name the C# method
 for crash logs.
+
+## Input (2026-12-21, milestone 6, tested on the Vita)
+
+### Touch and keys: libunity polls an AInputQueue itself
+
+libunity 4.7 reads input from the NDK queue, not from Java
+(`nativeInjectEvent` is never needed). Each frame inside nativeRender,
+FUN_003e32bc(1) (called from FUN_003dd4f8) takes the queue from
+`ANativeActivity_getInputQueue()` (a libmain export, overridden in
+`src/android/input.c`), calls `ALooper_pollAll(0)` (must return the ident
+from `AInputQueue_attachLooper` while events wait, and time out after),
+then `AInputQueue_getEvent` until it fails. Handlers: keys FUN_003de8cc,
+joystick FUN_003e23bc (source & 0x10), touch FUN_003ebe00 (source
+0x1002, pointer index in action bits 8-15, event times in ns on the same
+clock as Unity's), mouse/stylus FUN_003e2f88 (0x2002/0x4002). FUN_003cacac
+filters sources by `(source & mask) == mask` unless a dlsym'd getToolType
+exists. FUN_003eaf34 scales touches by two floats at libunity+0xa64c20
+(1.0, 1.0) and flips y as `H - y`.
+
+On the first key press Unity calls `KeyCharacterMap.load/get`,
+`new String()` and `InputDevice.getDevice`: `NewObject` on
+`java/lang/String` must return a FalsoJNI string, or GetStringUTFChars
+crashes.
+
+### AndroidJavaObject needs ReflectionHelper
+
+`AndroidJNIHelper.GetMethodID/GetFieldID/GetConstructorID` call the
+static Java methods `com/unity3d/player/ReflectionHelper.getMethodID
+(Class, String name, String sig, boolean static)`, `getFieldID(...)`,
+`getConstructorID(Class, String sig)` and pass the result to
+`FromReflectedMethod/Field`. Without them every AndroidJavaObject call got
+a null method ("JNI: Init'd AndroidJavaObject with null ptr!"); the
+privacy dialog's ACCEPT then stored its choice but never closed, and taps
+fell through to the UI beneath. `unity_jni.c` returns fake
+`java/lang/reflect/*` objects carrying our slot. `newProxyInstance`
+(AndroidJavaProxy) is still unimplemented and returns a dummy object.
+
+### How the car reads its controls (Assembly-CSharp)
+
+NGUI drives the menus and the HUD; IMGUI is not involved. Driving goes
+`CarControl.Update` -> `CarMain.SendInput(..., GameLogic logic)`
+(`CarControl.logic`), which reads `Manager.controls` (0 steering wheel:
+`GameLogic.steer.wheelAngleScaledToOne`; 1 tilt: `Input.acceleration.x`;
+2 arrows: `dirLeft + dirRight`) and the floats `GameLogic.gas`,
+`brakes`, `handbreak`. `dirLeft` is -1..0, `dirRight` 0..1, the others
+0..1. The HUD buttons call `GameLogic.Gas(bool)`/`Brake`/`Handbrake`/
+`DirLeft`/`DirRight` through NGUI event bindings in the scene; those
+start `InvokeRepeating("IncrementGas", ...)` etc., which ramp the field
+by 0.075 (handbrake 0.085) per 0.1 s. Nothing in code calls them.
+`CarController.FixedUpdate` (`GetAxis("Horizontal")`, `"Vertical"`,
+`GetButton("Jump")`) belongs to another car class and does not move this
+one. `CarMain.Update` has PC debug keys only (GetKeyDown 'p', 'r', F1-F6,
+...). Other GameLogic methods used by the pad: `NextCamera()`,
+`SwitchCarLights()`, `PlayHorn(bool)`.
+
+So `src/game/pad.c` finds the live GameLogic with
+`UnityEngine.Object.FindObjectOfType(Type)` through Mono's embedding API
+(`mono_image_loaded("Assembly-CSharp")`, `mono_class_from_name`,
+`mono_runtime_invoke`; looked up again at most once a second, held by a
+gchandle) and writes the fields with `mono_field_set_value` before each
+nativeRender. It writes only while a pad control is in use, so touch
+still works. The arrows layout (`controls == 2`) is the default.
