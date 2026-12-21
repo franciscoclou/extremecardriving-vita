@@ -1,3 +1,4 @@
+#include "android/emutls.h"
 #include "platform/platform.h"
 #include "android/bionic_pthread.h"
 #include "android/bionic_sys.h"
@@ -139,6 +140,7 @@ static void *bs_pthread_entry(void *opaque) {
     bs_gc_register_thread((int)tid, pthread_self());
     void *res = data.start(data.arg);
     bs_gc_unregister_thread((int)tid);
+    ecd_tls_thread_exit();
     return res;
 }
 
@@ -185,6 +187,7 @@ static void run_cleanup_handlers(void);
 void bionic_pthread_exit(void *retval) {
     run_cleanup_handlers();
     bs_gc_unregister_thread((int)sceKernelGetThreadId());
+    ecd_tls_thread_exit();
     pthread_exit(retval);
 }
 

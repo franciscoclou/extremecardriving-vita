@@ -404,8 +404,8 @@ void bs_gc_unregister_thread(int tid) {
 }
 
 static GcThreadSlot *ensure_slot(void) {
-    if (t_gc_slot && t_gc_slot->active) return t_gc_slot;
     int tid = (int)sceKernelGetThreadId();
+    if (t_gc_slot && t_gc_slot->active && t_gc_slot->tid == tid) return t_gc_slot;
     for (int i = 0; i < MAX_GC_THREADS; i++) {
         if (g_gc_threads[i].active && g_gc_threads[i].tid == tid) {
             t_gc_slot = &g_gc_threads[i];
@@ -528,6 +528,16 @@ int bs_gc_handle_tkill(int tid, int sig) {
                     uintptr_t lo = (uintptr_t)ti.stack + 256u;
                     uintptr_t hi = (uintptr_t)ti.stack + (uintptr_t)ti.stackSize;
                     if (!sp || sp < lo || sp > hi) {
+                        static int logged[8]; static int nlogged;
+                        int seen = 0;
+                        for (int k = 0; k < nlogged; k++) seen |= logged[k] == tid;
+                        if (!seen && nlogged < 8) {
+                            logged[nlogged++] = tid;
+                            LOGW("[GC] stop 0x%x: no usable sp (saved %08x, init %08x, blocked %d, parked %d, "
+                                 "status %#x) -> scanning its whole %u KB stack",
+                                 (unsigned)tid, (unsigned)s->saved_sp, (unsigned)s->init_sp,
+                                 s->blocked, s->parked, (unsigned)ti.status, (unsigned)(ti.stackSize / 1024));
+                        }
                         sp = lo;
                     } else {
                         /* Scan conservatively below saved_sp so actively executing threads
@@ -577,4 +587,24 @@ int bs_gc_handle_pthread_kill(pthread_t pt, int sig) {
         }
     }
     return 0;
+}
+
+/* Development aid: Boehm's view of every thread (GC_thread: +4 pthread,
+ * +8 kernel tid, +0x14 stack_ptr, +0x18 flags, +0x1c stack_end). The mark
+ * phase scans [stack_ptr, stack_end) of each, so a wrong end shows here. */
+void mono_gc_vita_dump_threads(void) {
+    if (!g_gc_threads_tbl) return;
+    for (int b = 0; b < 128; b++) {
+        for (uint32_t *gt = (uint32_t *)g_gc_threads_tbl[b]; gt; gt = (uint32_t *)gt[0]) {
+            SceKernelThreadInfo ti;
+            memset(&ti, 0, sizeof(ti));
+            ti.size = sizeof(ti);
+            int ok = sceKernelGetThreadInfo((SceUID)gt[2], &ti) >= 0;
+            LOGI("[GC] thread tid=0x%x '%s' flags=%#x sp=%08x end=%08x (%u KB) kstack=%08x+%u KB",
+                 (unsigned)gt[2], ok ? ti.name : "?", (unsigned)(gt[6] & 0xffff),
+                 (unsigned)gt[5], (unsigned)gt[7],
+                 gt[7] > gt[5] ? (unsigned)((gt[7] - gt[5]) / 1024) : 0,
+                 ok ? (unsigned)(uintptr_t)ti.stack : 0, ok ? (unsigned)(ti.stackSize / 1024) : 0);
+        }
+    }
 }
