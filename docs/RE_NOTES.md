@@ -294,12 +294,91 @@ the binds per program and applies them in glLinkProgram.
 - Missing Java seen during player init: PackageManager.GET_META_DATA,
   PackageItemInfo.metaData, Bundle.getString (defaults used).
 
-### Open: data abort ~2 s after eglMakeCurrent (be7f864)
+### The "data abort ~2 s after eglMakeCurrent" was Unity's OOM report (solved)
 
-`pc=0x810cc6a4 lr=0x810d0c21 far=0x10`, r1=r5=0x10, r0=0xfffffff8.
-pc/lr are inside the eboot's `.rodata` (0x810bbac0-0x810f4f14 in that
-build), so either the handler's registers are not what they seem or
-execution jumped into data. libunity frames on the stack inside code:
-+0x31fedc (FUN_0031fec8), +0xb82d4 (FUN_000b8264). No shader error and
-no frame were logged before it. Not diagnosed yet; next steps in the
-local PLAN.md.
+`pc=0x810cc6a4 lr=0x810d0c21 far=0x10` looked like `.rodata`, but the
+**eboot does not always load at its link address**: that run it sat
+0x24000 higher (the patch log's runtime address of bs_mono_flush_icache
+gave it away), so pc was newlib's `strlen` called from `_svfprintf_r`.
+The handler now logs `eboot+off` from the module's real base.
+
+- libunity FUN_000b8264 is Unity's `Format(fmt, ...) -> std::string`
+  (vsnprintf through FUN_0031fec8, 0x2800-byte buffer).
+- FUN_000b7968 prints the allocator failure, "Trying to allocate: %zuB
+  with %d alignment. MemoryLabel: %s" (string at 0x971638).
+- **vitasdk's newlib has no C99 length modifiers**: `_svfprintf_r`'s
+  switch (`tbh` on ch-32, max 88) stops at 'x', so `%zu` consumes
+  nothing and the alignment (16) landed in `%s`: far=0x10.
+  `src/android/bionic_printf.c` rewrites z/t (dropped) and j ("ll") for
+  every printf/scanf import and `__android_log_vprint`.
+- The failed allocation: `memalign(16, 0xE2001AA3)`, label "Shader",
+  from FUN_00390f9c (allocator FUN_000b5d44, line 0x28). It sizes a
+  per-program table as `(max uniform location + 1) * 16`, the max taken
+  over the uniform records filled after link (FUN_00394200 -> FUN_003947ac).
+  vitaGL (non-`SAFE_UNIFORMS` build) returns `-(address of its uniform
+  record)` as the location, ~0x0E2001A8. With `SAFE_UNIFORMS` it packs
+  the program index into bits 12-21, still large. `gles.c` hands Unity
+  per-program indices 0..n-1 and maps them back in every glUniform*.
+
+### Unity reads its data only through its APK/OBB zip layer
+
+With both fixes the first nativeRender completes (4.6 s on the Vita:
+Mono, all assemblies, GL setup, sensor/input queries), and frame 1
+crashed at libunity+0x3d3d50 on a NULL file object:
+
+- FUN_003d39b4 (first level load, called from FUN_003df824 under a
+  setjmp) decodes an XOR-obfuscated name (27 bytes at 0xa26f36, rolling
+  XOR from 0x61; first byte as is) = `assets/bin/Data/splash.png`, then
+  opens it with **FUN_003ced78**, which only searches registered zip
+  archives (FUN_003cee7c: the path is matched against each archive's
+  prefix; nativeFile registers the APK/OBB through FUN_003ce994).
+  The object it returns has vtable +0x14 seek, +0xc read.
+- `nativeFile` on a directory registers no archive, so nothing under
+  assets/ can be read that way. The 536 hash-named files in bin/Data are
+  read the same way.
+- Fix: `make_game_data.py` writes `game.obb`, the APK's assets/ as a
+  STORED zip with every entry's data 16-byte aligned (zipalign-style
+  0xd935 extra field), and `nativeFile("/game.obb")`. bionic_io (from
+  Bladeslinger, whose data was an OBB) serves `.obb` opens as virtual fds
+  over one backing file. Mono still reads the loose Managed/ files
+  (mono_file_map_override stays ignored).
+
+### Unity's screen size waits for Java (triggerResizeCall, setScreenSize)
+
+At the end of frame 0 Unity calls `UnityPlayer.triggerResizeCall()`, and
+later `setScreenSize(-1, -1, low=1)`. On Android both end in
+surfaceChanged -> `nativeResize`; until that arrives Unity renders at
+0x0, then 128x128 (`glViewport(0,0,128,128)`). The fake Java marks a
+resize pending and the render loop calls `nativeResize(960,544,960,544)`
+before the next frame (Unity then recreates its EGL surface).
+
+### Boehm and exited threads (libmono)
+
+`GC_suspend_all` (0x2d4d34) walks `GC_threads[128]` (.bss 0x3d18bc, GOT
+slot 0x3adbb0) and tkills each thread's kernel tid with signal 30; ESRCH
+only skips it. `GC_push_all_stacks` (0x2d4ad4) then scans
+[stack_ptr, stack_end) of every thread whose FINISHED flag is clear.
+GC_thread layout: +0 next, +4 pthread id, +8 kernel tid, +0x10
+last_stop_count, +0x14 stack_ptr, +0x18 flags (bit 0 FINISHED), +0x1a
+thread_blocked, +0x1c stack_end. Threads that exit without Boehm being
+told (seen for a thread with stack top 0x92c01000, never created through
+our pthread_create) faulted in `GC_push_all_stack` (0x2c94d4). On an
+unknown tid whose kernel thread is gone or dormant, `mono_gc_vita.c` sets
+FINISHED on its record. `bionic_pthread_exit` also runs the bionic
+cleanup handlers now.
+
+### NullReferenceException through kubridge (works on the Vita)
+
+libunity installs its crash handler (0x3e4888) for signals 4 6 7 8 11
+13 16, then Mono replaces 3 4 6 7 8 11 with its own (libmono 0x2d5751,
+Thumb, SA_SIGINFO) and uses 30/24 for the GC. With MONO_DEBUG=
+explicit-null-checks some JIT code still relies on SIGSEGV (first seen:
+`LocalizedPriceForElement.LocalizeLabel`, no IAP product). The kubridge
+data-abort handler in main.c builds a Linux ARM siginfo (si_addr = FAR)
+and ucontext (sigcontext at +20: trap_no, error_code, oldmask, r0-r10,
+fp, ip, sp, lr, pc, cpsr, fault_address) and calls the handler; Mono
+rewrites pc/sp to its throw path, the registers go back into kubridge's
+context, and **kubridge resumes with the modified context** (verified
+2026-12-21). Unity logs the exception and the frame continues.
+`mono_jit_info_table_find` + `mono_method_full_name` name the C# method
+for crash logs.
