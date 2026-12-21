@@ -481,3 +481,77 @@ loops `fmodProcess(direct ByteBuffer)` -> `AudioTrack.write`.
 `src/platform/audio.c` does the same with a fake device object, a fake
 direct ByteBuffer (`ecd_jni_direct_buffer`, unity_jni.c) and an
 sceAudioOut BGM port (grain 512) on its own thread.
+
+## Performance (2026-12-21, milestone 8, measured on the Vita)
+
+Clocks are already at the maximum (ARM 444, bus 222, GPU 222, xbar 166).
+In free mode the game is CPU-bound on the game thread: eglSwapBuffers
+waits ~0.2 ms, so the GPU is idle most of the frame.
+
+### Where a driving frame goes (~18.5 ms, ~53 fps, after the fixes below)
+
+- C# scripts ~6 ms in ~120-140 mono_runtime_invoke calls a frame
+  (dev-build profiler, src/game/prof.c). Top: UIPanel.LateUpdate
+  ~1.4 ms, CarVisuals.Update ~1 ms, GUIGameLogic.LateUpdate 0.2-1.8 ms,
+  UIRect.Update 0.3 ms (44 calls), WindmillRotator.Update 0.26 ms (28).
+- GL ~3.5 ms: ~55-80 draws ~1 ms, buffer uploads 1.5-2.5 ms for
+  ~100 KB a frame.
+- ~6,800 import calls a frame, under 2 ms in all: pthread_getspecific
+  ~2,400 (2,000 from libmono, 0.22 us each), __aeabi_memset/memcpy
+  ~1,000, mutex lock/unlock ~800, memcmp 260, gettimeofday ~200.
+- The rest (~7 ms) is inside libunity (physics, culling, batching,
+  skinning); not broken down yet.
+- Quality: one level, "Fastest". fixedDeltaTime 0.02, maximumDeltaTime
+  0.333, targetFrameRate -1, vSyncCount 0, pixelLightCount 0,
+  shadowDistance 15, AA 0. No game-side quality lever.
+
+Import costs on the Vita (us a call, impcount bench): pthread_getspecific
+0.22, gettimeofday 5.6 (before the fix), clock_gettime 0.87, mutex
+lock+unlock 0.54, memset 64 B 0.08, memcpy 64 B 0.05, 256 B 0.36,
+malloc+free 32 B 1.3.
+
+### __thread was one global for every thread (fixed)
+
+vitasdk's GCC emulates TLS: each access calls __emutls_get_address.
+libgcc's version keeps per-thread copies only if __gthread_active_p()
+is true, which tests a weak reference to pthread_cancel; nothing links
+pthread_cancel, so every __thread variable (bionic errno, FalsoJNI's
+fjni_cur_this, the pthread cleanup stack, readdir's dirent, the GC
+slot cache) was shared by all threads. Linking pthread_cancel in makes
+libgcc take its pthread path, but its static mutex then faults in
+pthread_mutex_unlock (pthread-embedded) on the first access.
+src/android/emutls.c now defines __emutls_get_address (libgcc's
+emutls.o drops out of the link): per-thread copies in a table keyed by
+sceKernelGetThreadId(). Dev builds check it at boot ("TLS: __thread is
+per thread").
+
+Effect on Boehm: bs_gc_register_thread and ensure_slot cached the
+thread's GcThreadSlot in a __thread pointer, so threads wrote their
+saved_sp/blocked/parked into other threads' slots. The stop handler
+then found sp outside the thread's stack and scanned the whole stack
+(~1 MB each for several Mono threads): world-stopped marking took
+365-470 ms (once 1.4 s) every ~10 s while driving. Now 29 ms.
+
+### PlayerPrefs saves every 2 s while driving (moved off the game thread)
+
+GUIGameLogic.CheckForNewCarAvailable (every ~2 s) changes one encrypted
+PlayerPrefs counter and saves. Writing the prefs file to ux0 took
+30-45 ms on the game thread. src/jni/prefs.c now snapshots the text and
+a writer thread does the I/O.
+
+### Other stalls seen
+
+- RemoteConfiguration.RequestConfigurationFile -> ServerClientS3.LoadJson
+  (Amazon S3 gameconfig_ANDROID.json) blocks ~0.7 s; on failure it
+  retries once 60 s later (<WaitAndCheckOneMoreTime>c__Iterator4E).
+- Internet-time lookups (<UpdateTimeFromInternet>c__Iterator50) throw
+  and stall 100-550 ms early on.
+- First run compiles ~250 shaders; later runs load them from vitaGL's
+  cache.
+
+### libunity PlayerLoop
+
+FUN_002a05e0 (libunity 4.7.2f1, this build) is PlayerLoop: it logs
+"PlayerLoop called recursively!" (string at 0x97e700). Release build:
+no profiler labels, so its phases have to be timed by hooking its
+callees.
