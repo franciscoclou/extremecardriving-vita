@@ -16,6 +16,8 @@
  * imported function instead: its GOT slot is pointed at a trampoline.
  *
  * "v <lib letter> <hex offset>" also logs each call over 5 ms.
+ * "allthreads" times calls on every thread, not only the game thread
+ * (call totals then mix threads; gaps stay game-thread only).
  * "first <n>" makes the first report come after n frames instead of
  * 300; "after <n>" gives instead one report, in total ms, from install
  * to the end of nativeRender #n (start-up), then the usual ones.
@@ -62,6 +64,7 @@ typedef struct { uintptr_t lr; int idx; uint64_t t0; } frame;
 static __thread frame t_stack[MAX_DEPTH];
 static __thread int t_depth;
 static uint64_t s_last[MAX_DEPTH + 1];    /* game thread: last event per depth */
+static int s_all_threads;                 /* "allthreads": time calls on every thread */
 
 static inline uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
 
@@ -71,8 +74,10 @@ static uintptr_t enter(int idx, uintptr_t lr, uintptr_t target)
     if (d < MAX_DEPTH) {
         uint64_t t = 0;
         site *s = &s_sites[idx];
-        if (sceKernelGetThreadId() == s_game_thread) {
+        int game = sceKernelGetThreadId() == s_game_thread;
+        if (game || s_all_threads) {
             t = now_us();
+            if (!game) goto timed;
             if (s_last[d]) s->gap_us += t - s_last[d];
             s_last[d + 1] = t;
             if (!s->tgt_off) {
@@ -80,6 +85,7 @@ static uintptr_t enter(int idx, uintptr_t lr, uintptr_t target)
                 s->last_target = target;
             }
         }
+    timed:
         t_stack[d].lr = lr;
         t_stack[d].idx = idx;
         t_stack[d].t0 = t;
@@ -101,7 +107,7 @@ static uintptr_t leave(void)
         if (s->verbose && t - f->t0 > 5000)
             LOGI("SITPROF: %c+%06x call #%u took %.1f ms", s->lib, s->off, s->calls,
                  (t - f->t0) / 1000.0);
-        s_last[d] = t;
+        if (sceKernelGetThreadId() == s_game_thread) s_last[d] = t;
     }
     return f->lr;
 }
@@ -211,6 +217,10 @@ void ecd_sitprof_install(so_module *unity, so_module *mono)
         char lib;
         unsigned off;
         char name[96];
+        if (!strncmp(line, "allthreads", 10)) {
+            s_all_threads = 1;
+            continue;
+        }
         if (sscanf(line, "after %u", &off) == 1) {    /* one report after nativeRender #n */
             s_after = (int)off;
             continue;
