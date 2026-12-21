@@ -244,3 +244,17 @@ implements these; anything else is logged as "(missing)".
 FalsoJNI's own Call*MethodA hands its handlers a va_list built from a
 dead stack frame (`_AtoV`), and matches methods by name only, so
 unity_jni.c replaces its method/field/object layer entirely.
+
+### First JNI start-up on the Vita (2026-12-21, milestone 3)
+
+libmain JNI_OnLoad -> 0x10006 (registers `com/unity3d/player/NativeLoader`,
+2 natives); libunity JNI_OnLoad -> 0x10006 in 150 ms (UnityPlayer 25,
+org/fmod/FMODAudioDevice 6, ReflectionHelper 2 natives); nativeInitWWW
+registers com/unity3d/player/WWW's 5 natives. initJni reads
+UnityPlayer.currentActivity, calls getPackageName,
+ApplicationErrorReport.getErrorReportReceiver, takes a FULL_WAKE_LOCK,
+checks a permission, opens SharedPreferences named after the package
+(MODE_PRIVATE) and calls edit(), then looks up (without calling) the
+UnityPlayer methods listed in PLAN.md milestone 3. nativeFile("/")
+stat()s the data root as a directory and returns without a throw. No
+fault anywhere; 0.19 s for the whole sequence.
