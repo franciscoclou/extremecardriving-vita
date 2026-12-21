@@ -1,5 +1,6 @@
 #include "platform/platform.h"
 #include "android/bionic_sys.h"
+#include "android/bionic_printf.h"
 #include "android/dynlib.h"
 #include "android/mono_gc_vita.h"
 #include "android/logger.h"
@@ -154,7 +155,7 @@ static const char *prio_str(int p) {
 
 int bionic_android_log_vprint(int prio, const char *tag, const char *fmt, va_list ap) {
     char msg[1536];
-    vsnprintf(msg, sizeof(msg), fmt ? fmt : "", ap);
+    bionic_vsnprintf(msg, sizeof(msg), fmt ? fmt : "", ap);
     bs_log_printf(prio_str(prio), "[%s] %s", tag ? tag : "Unity", msg);
     return 0;
 }
@@ -461,7 +462,43 @@ void *bionic_gnu_Unwind_Find_exidx(void *pc, int *pcount) {
     return NULL;
 }
 void bionic_stack_chk_fail(void) { LOGE("[SYS] __stack_chk_fail!"); bs_log_flush(); sceClibAbort(); }
-void *bionic_memalign(size_t alignment, size_t size) { return memalign(alignment, size); }
+/* Allocation failures are logged with the caller (as lib+offset), the
+ * size and what is left in the newlib heap: Unity's own out-of-memory
+ * report is a printf that used to crash before it said anything. */
+static void log_alloc_failure(const char *fn, size_t size, size_t align, void *caller)
+{
+    struct mallinfo mi = mallinfo();
+    so_module *m = so_find_module_by_addr((uintptr_t)caller);
+    LOGE("%s(%u, align %u) FAILED from %s+%#x: heap arena %u KB, in use %u KB, free %u KB",
+         fn, (unsigned)size, (unsigned)align, m ? m->soname : "eboot",
+         m ? (unsigned)((uintptr_t)caller - m->load_addr) : (unsigned)(uintptr_t)caller,
+         (unsigned)(mi.arena >> 10), (unsigned)(mi.uordblks >> 10), (unsigned)(mi.fordblks >> 10));
+}
+
+void *bionic_malloc(size_t size)
+{
+    void *p = malloc(size);
+    if (!p && size) log_alloc_failure("malloc", size, 0, __builtin_return_address(0));
+    return p;
+}
+void *bionic_calloc(size_t n, size_t size)
+{
+    void *p = calloc(n, size);
+    if (!p && n && size) log_alloc_failure("calloc", n * size, 0, __builtin_return_address(0));
+    return p;
+}
+void *bionic_realloc(void *old, size_t size)
+{
+    void *p = realloc(old, size);
+    if (!p && size) log_alloc_failure("realloc", size, 0, __builtin_return_address(0));
+    return p;
+}
+void *bionic_memalign(size_t alignment, size_t size)
+{
+    void *p = memalign(alignment, size);
+    if (!p && size) log_alloc_failure("memalign", size, alignment, __builtin_return_address(0));
+    return p;
+}
 __attribute__((pcs("aapcs"))) int bionic_fpclassifyf(float x) {
     /* Android Bionic (FreeBSD libm): INFINITE=0x01, NAN=0x02, NORMAL=0x04, SUBNORMAL=0x08, ZERO=0x10 */
     uint32_t u = 0;
@@ -499,15 +536,6 @@ char *bionic_strcasestr(const char *haystack, const char *needle) {
         if (strncasecmp(haystack, needle, nlen) == 0) return (char *)haystack;
     }
     return NULL;
-}
-int bionic_vasprintf(char **strp, const char *fmt, va_list ap) {
-    va_list cp; va_copy(cp, ap);
-    int n = vsnprintf(NULL, 0, fmt, cp);
-    va_end(cp);
-    if (n < 0) return -1;
-    *strp = (char *)malloc((size_t)n + 1u);
-    if (!*strp) return -1;
-    return vsnprintf(*strp, (size_t)n + 1u, fmt, ap);
 }
 static uint64_t g_drand_seed = 0x1234ABCD330EULL;
 long bionic_lrand48(void) {

@@ -25,6 +25,7 @@
 #include "platform/platform.h"
 
 #include <kubridge.h>
+#include <psp2/kernel/modulemgr.h>
 #include <pthread.h>
 #include <psp2/apputil.h>
 #include <psp2/io/stat.h>
@@ -191,12 +192,42 @@ static int file_exists(const char *path)
  * 0), then chain to the system handler, which writes the psp2core dump. */
 static KuKernelExceptionHandler s_prev_handler[3];
 
+/* The eboot is relocatable and does not always load at its link address
+ * (0x81000000): on 2026-12-21 it sat 0x24000 higher, which made a pc in
+ * newlib's strlen look like .rodata. Eboot addresses are logged as
+ * "eboot+off"; give 0x81000000+off to addr2line against build/ecds. */
+static uint32_t s_eboot_base, s_eboot_size;
+
+static void find_eboot_base(void)
+{
+    SceKernelModuleInfo info;
+    SceUID uid = sceKernelGetModuleIdByAddr((void *)&find_eboot_base);
+
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    if (uid >= 0 && sceKernelGetModuleInfo(uid, &info) >= 0) {
+        s_eboot_base = (uint32_t)info.segments[0].vaddr;
+        s_eboot_size = (uint32_t)info.segments[0].memsz;
+        LOGI("eboot text at %#08x (+%#x from link address), %u KB",
+             (unsigned)s_eboot_base, (unsigned)(s_eboot_base - 0x81000000u),
+             (unsigned)(s_eboot_size >> 10));
+    }
+}
+
+static int in_eboot(uint32_t addr)
+{
+    return s_eboot_base && addr >= s_eboot_base && addr - s_eboot_base < s_eboot_size;
+}
+
 static void log_addr(const char *what, uint32_t addr)
 {
     so_module *m = so_find_module_by_addr(addr);
     if (m)
         LOGE("  %s %#08x = %s+%#x", what, (unsigned)addr, m->soname,
              (unsigned)(addr - m->load_addr));
+    else if (in_eboot(addr))
+        LOGE("  %s %#08x = eboot+%#x (addr2line 0x%08x)", what, (unsigned)addr,
+             (unsigned)(addr - s_eboot_base), (unsigned)(addr - s_eboot_base + 0x81000000u));
 }
 
 static void exception_handler(KuKernelExceptionContext *ctx)
@@ -210,12 +241,16 @@ static void exception_handler(KuKernelExceptionContext *ctx)
     LOGE("  r0=%08x r1=%08x r2=%08x r3=%08x r4=%08x r5=%08x r6=%08x r7=%08x",
          (unsigned)ctx->r0, (unsigned)ctx->r1, (unsigned)ctx->r2, (unsigned)ctx->r3,
          (unsigned)ctx->r4, (unsigned)ctx->r5, (unsigned)ctx->r6, (unsigned)ctx->r7);
+    LOGE("  r8=%08x r9=%08x r10=%08x r11=%08x r12=%08x",
+         (unsigned)ctx->r8, (unsigned)ctx->r9, (unsigned)ctx->r10, (unsigned)ctx->r11,
+         (unsigned)ctx->r12);
     {
-        /* A cheap backtrace: every stack word that points into a library. */
+        /* A cheap backtrace: every stack word that points into a library,
+         * plus odd (Thumb return) addresses inside the eboot. */
         const uint32_t *sp = (const uint32_t *)ctx->sp;
         int i, shown = 0;
-        for (i = 0; i < 256 && shown < 12; i++) {
-            if (so_find_module_by_addr(sp[i])) {
+        for (i = 0; i < 256 && shown < 20; i++) {
+            if (so_find_module_by_addr(sp[i]) || ((sp[i] & 1) && in_eboot(sp[i]))) {
                 log_addr("stack", sp[i]);
                 shown++;
             }
@@ -288,6 +323,7 @@ int main(void)
                   "Copy the game data (game_out/) to %s/.", path, ECD_DATA_DIR);
     }
 
+    find_eboot_base();
     install_exception_handlers();
 
     /* Mono's JIT code and Boehm's heap come from one kubridge RWX arena

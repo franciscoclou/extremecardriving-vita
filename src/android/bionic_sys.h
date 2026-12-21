@@ -132,11 +132,13 @@ void  bionic_cxa_guard_release(uint64_t *guard);
 void *bionic_gnu_Unwind_Find_exidx(void *pc, int *pcount);
 void  bionic_stack_chk_fail(void);
 void *bionic_memalign(size_t alignment, size_t size);
+void *bionic_malloc(size_t size);
+void *bionic_calloc(size_t n, size_t size);
+void *bionic_realloc(void *old, size_t size);
 __attribute__((pcs("aapcs"))) int bionic_fpclassifyf(float x);
 size_t bionic_strlcpy(char *dst, const char *src, size_t size);
 void *bionic_memmem(const void *haystack, size_t hlen, const void *needle, size_t nlen);
 char *bionic_strcasestr(const char *haystack, const char *needle);
-int   bionic_vasprintf(char **strp, const char *fmt, va_list ap);
 long  bionic_lrand48(void);
 void  bionic_srand48(long seedval);
 

@@ -11,6 +11,7 @@
 #include "android/bionic_io.h"
 #include "android/bionic_pthread.h"
 #include "android/bionic_sys.h"
+#include "android/bionic_printf.h"
 #include "android/libc_extra.h"
 #include "android/mono_gc_vita.h"
 #include "android/logger.h"
@@ -47,40 +48,6 @@ static int bs_sigsetjmp(jmp_buf env, int savemask) { (void)savemask; return setj
 static void bs_siglongjmp(jmp_buf env, int val) { longjmp(env, val); }
 static int bs_putc(int c, FILE *f) { return bionic_fputc(c, f); }
 
-/* Redirect FILE*-taking stdio calls through Bionic _sF translation */
-static int bs_fprintf(FILE *stream, const char *fmt, ...) {
-    if (stream == &_bionic_sF[1]) stream = stdout;
-    else if (stream == &_bionic_sF[2]) stream = stderr;
-    va_list ap; va_start(ap, fmt);
-    int r = vfprintf(stream, fmt, ap);
-    va_end(ap);
-    return r;
-}
-static int bs_vfprintf(FILE *stream, const char *fmt, va_list ap) {
-    if (stream == &_bionic_sF[1]) stream = stdout;
-    else if (stream == &_bionic_sF[2]) stream = stderr;
-    return vfprintf(stream, fmt, ap);
-}
-static int bs_fscanf(FILE *stream, const char *fmt, ...) {
-    va_list ap; va_start(ap, fmt);
-    int r = vfscanf(stream, fmt, ap);
-    va_end(ap);
-    return r;
-}
-static int bs_printf(const char *fmt, ...) {
-    char buf[512];
-    va_list ap; va_start(ap, fmt);
-    int r = vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    LOGI("[OUT] %s", buf);
-    return r;
-}
-static int bs_vprintf(const char *fmt, va_list ap) {
-    char buf[512];
-    int r = vsnprintf(buf, sizeof(buf), fmt, ap);
-    LOGI("[OUT] %s", buf);
-    return r;
-}
 static int bs_puts(const char *s) { LOGI("[OUT] %s", s ? s : ""); return 0; }
 static int bs_putchar(int c) { (void)c; return c; }
 static void bs_perror(const char *s) { LOGW("[PERROR] %s", s ? s : ""); }
@@ -192,9 +159,9 @@ const so_default_dynlib ecd_dynlib[] = {
     { "__android_log_write",  (uintptr_t)&bionic_android_log_write },
 
     /* Memory / RWX mmap */
-    { "malloc",   (uintptr_t)&malloc },
-    { "calloc",   (uintptr_t)&calloc },
-    { "realloc",  (uintptr_t)&realloc },
+    { "malloc",   (uintptr_t)&bionic_malloc },
+    { "calloc",   (uintptr_t)&bionic_calloc },
+    { "realloc",  (uintptr_t)&bionic_realloc },
     { "free",     (uintptr_t)&free },
     { "memalign", (uintptr_t)&bionic_memalign },
     { "mmap",     (uintptr_t)&bs_rwx_mmap },
@@ -377,17 +344,18 @@ const so_default_dynlib ecd_dynlib[] = {
     { "closedir", (uintptr_t)&bionic_closedir },
 
     /* Stdio formatting */
-    { "printf",    (uintptr_t)&bs_printf },
-    { "vprintf",   (uintptr_t)&bs_vprintf },
-    { "fprintf",   (uintptr_t)&bs_fprintf },
-    { "vfprintf",  (uintptr_t)&bs_vfprintf },
-    { "sprintf",   (uintptr_t)&sprintf },
-    { "vsprintf",  (uintptr_t)&vsprintf },
-    { "snprintf",  (uintptr_t)&snprintf },
-    { "vsnprintf", (uintptr_t)&vsnprintf },
+    /* all through bionic_printf.c: newlib lacks %zu/%td/%jd */
+    { "printf",    (uintptr_t)&bionic_printf },
+    { "vprintf",   (uintptr_t)&bionic_vprintf },
+    { "fprintf",   (uintptr_t)&bionic_fprintf },
+    { "vfprintf",  (uintptr_t)&bionic_vfprintf },
+    { "sprintf",   (uintptr_t)&bionic_sprintf },
+    { "vsprintf",  (uintptr_t)&bionic_vsprintf },
+    { "snprintf",  (uintptr_t)&bionic_snprintf },
+    { "vsnprintf", (uintptr_t)&bionic_vsnprintf },
     { "vasprintf", (uintptr_t)&bionic_vasprintf },
-    { "sscanf",    (uintptr_t)&sscanf },
-    { "fscanf",    (uintptr_t)&bs_fscanf },
+    { "sscanf",    (uintptr_t)&bionic_sscanf },
+    { "fscanf",    (uintptr_t)&bionic_fscanf },
     { "puts",      (uintptr_t)&bs_puts },
     { "putchar",   (uintptr_t)&bs_putchar },
     { "perror",    (uintptr_t)&bs_perror },
