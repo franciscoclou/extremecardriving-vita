@@ -146,6 +146,8 @@ void ecd_impcount_bench(void)
 }
 
 #include "android/mono_gc_vita.h"
+#include "platform/platform.h"
+#include <psp2/io/fcntl.h>
 
 /* Read speed of a block: 16 KB (L1), then 2 MB (DRAM). Uncached
  * memory would show up as ~10x slower in the 16 KB case. */
@@ -175,6 +177,29 @@ void ecd_mem_bench(const void *lib, size_t lib_len)
     if (heap) { memset(heap, 1, len); read_bench("newlib heap", heap, len); free(heap); }
     if (rwx != (void *)-1) { memset(rwx, 1, len); read_bench("RWX arena (mmap)", rwx, len); bs_rwx_munmap(rwx, len); }
     read_bench("library image", lib, lib_len);
+
+    /* Memory card: sequential read speed of game.obb by block size, each
+     * size on a different 8 MB region (no cache effects). */
+    SceUID fd = sceIoOpen(DATA_PATH "game.obb", SCE_O_RDONLY, 0);
+    void *buf = malloc(4 * 1024 * 1024);
+    if (fd >= 0 && buf) {
+        static const uint32_t bs[] = { 16 * 1024, 64 * 1024, 256 * 1024, 1024 * 1024, 4096 * 1024 };
+        for (int k = 0; k < 5; k++) {
+            SceOff off = (SceOff)(k + 1) * 16 * 1024 * 1024;
+            uint32_t total = 0;
+            uint64_t t0 = sceKernelGetProcessTimeWide();
+            while (total < 8 * 1024 * 1024) {
+                int r = sceIoPread(fd, buf, bs[k], off + total);
+                if (r <= 0) break;
+                total += (uint32_t)r;
+            }
+            uint64_t dt = sceKernelGetProcessTimeWide() - t0;
+            LOGI("BENCH: card read %4u KB blocks: %5.1f MB/s", (unsigned)(bs[k] / 1024),
+                 (double)total / (dt ? dt : 1));
+        }
+    }
+    if (fd >= 0) sceIoClose(fd);
+    free(buf);
 }
 #endif
 

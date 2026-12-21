@@ -15,6 +15,11 @@
  * A line "i <lib letter> <symbol>" times that library's calls to an
  * imported function instead: its GOT slot is pointed at a trampoline.
  *
+ * "v <lib letter> <hex offset>" also logs each call over 5 ms.
+ * "first <n>" makes the first report come after n frames instead of
+ * 300; "after <n>" gives instead one report, in total ms, from install
+ * to the end of nativeRender #n (start-up), then the usual ones.
+ *
  * Only ARM-mode sites are handled; Thumb sites are refused. Lines that
  * are not one of the three call forms are refused too, so a wrong
  * offset cannot corrupt code or a literal pool by accident. */
@@ -45,6 +50,7 @@ typedef struct {
     int varies;                /* indirect: more than one target */
     uint64_t call_us, gap_us;
     uint32_t calls;
+    int verbose;               /* "v" lines: log each call over 5 ms */
 } site;
 
 static site s_sites[MAX_SITES];
@@ -92,6 +98,9 @@ static uintptr_t leave(void)
         site *s = &s_sites[f->idx];
         s->call_us += t - f->t0;
         s->calls++;
+        if (s->verbose && t - f->t0 > 5000)
+            LOGI("SITPROF: %c+%06x call #%u took %.1f ms", s->lib, s->off, s->calls,
+                 (t - f->t0) / 1000.0);
         s_last[d] = t;
     }
     return f->lr;
@@ -184,6 +193,8 @@ static int patch_site(so_module *mod, char lib, uint32_t off, uintptr_t *head)
 }
 
 static uint32_t s_first = 300;
+static int s_after = -1;
+static uint64_t s_boot;
 
 void ecd_sitprof_install(so_module *unity, so_module *mono)
 {
@@ -192,6 +203,7 @@ void ecd_sitprof_install(so_module *unity, so_module *mono)
     uintptr_t head[2] = { unity->patch_base, mono->patch_base };
     int bad = 0;
     s_game_thread = sceKernelGetThreadId();
+    s_boot = now_us();
     s_base[0] = unity->load_addr; s_size[0] = unity->text_size;
     s_base[1] = mono->load_addr;  s_size[1] = mono->text_size;
     if (!f) return;
@@ -199,6 +211,10 @@ void ecd_sitprof_install(so_module *unity, so_module *mono)
         char lib;
         unsigned off;
         char name[96];
+        if (sscanf(line, "after %u", &off) == 1) {    /* one report after nativeRender #n */
+            s_after = (int)off;
+            continue;
+        }
         if (sscanf(line, "first %u", &off) == 1) {   /* first report after this many frames */
             s_first = off;
             continue;
@@ -209,10 +225,16 @@ void ecd_sitprof_install(so_module *unity, so_module *mono)
             if (rc < 0 && bad++ < 20) LOGW("SITPROF: import %c %s not hooked (%d)", lib, name, rc);
             continue;
         }
+        int verbose = 0;
+        if (line[0] == 'v' && line[1] == ' ') {          /* "v <lib> <off>": per-call log */
+            verbose = 1;
+            memmove(line, line + 2, strlen(line + 2) + 1);
+        }
         if (line[0] == '#' || sscanf(line, " %c %x", &lib, &off) != 2) continue;
         so_module *m = lib == 'u' ? unity : lib == 'm' ? mono : NULL;
         if (!m) continue;
         int rc = patch_site(m, lib, off, &head[lib == 'm']);
+        if (rc >= 0) s_sites[s_n - 1].verbose = verbose;
         if (rc < 0 && bad++ < 20) LOGW("SITPROF: %c+%x not patched (%d)", lib, off, rc);
     }
     fclose(f);
@@ -250,17 +272,9 @@ static void apply_tweaks(void)
     fclose(f);
 }
 
-void ecd_sitprof_frame(void)
+static void report(uint32_t frames, uint64_t t, uint64_t start)
 {
-    static uint32_t frames, total;
-    if (++total == 60 && s_base[0]) apply_tweaks();
-    static uint64_t start;
     static site *sorted;
-    if (!s_n) return;
-    uint64_t t = now_us();
-    if (!start) start = t;
-    if (++frames < s_first) return;
-    s_first = 300;
     if (!sorted) sorted = malloc(sizeof(site) * MAX_SITES);
     if (!sorted) return;
     memcpy(sorted, s_sites, sizeof(site) * s_n);
@@ -289,8 +303,36 @@ void ecd_sitprof_frame(void)
         s_sites[i].calls = 0;
         s_sites[i].varies = 0;
     }
-    frames = 0;
-    start = t;
+}
+
+static uint32_t s_frames;
+static uint64_t s_start;
+
+/* Main loop, after each nativeRender: with "after <n>" in sitprof.txt,
+ * one report covering boot up to and including nativeRender #n. */
+void ecd_sitprof_main_frame(unsigned frame)
+{
+    if (!s_n || s_after < 0 || frame != (unsigned)s_after) return;
+    uint64_t t = now_us();
+    report(1, t, s_boot);               /* totals, in ms */
+    s_frames = 0;
+    s_start = t;
+    s_after = -1;
+}
+
+void ecd_sitprof_frame(void)
+{
+    static uint32_t total;
+    if (++total == 60 && s_base[0]) apply_tweaks();
+    if (!s_n) return;
+    uint64_t t = now_us();
+    if (!s_start) s_start = t;
+    if (s_after >= 0) return;           /* waiting for the main-loop report */
+    if (++s_frames < s_first) return;
+    s_first = 300;
+    report(s_frames, t, s_start);
+    s_frames = 0;
+    s_start = t;
 }
 
 #endif

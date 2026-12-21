@@ -198,6 +198,7 @@ static void run_unity(void)
         r = render(env, player);
 #ifndef ECD_RELEASE
         ecd_monoprof_frame();
+        ecd_sitprof_main_frame(frame);
 #endif
         if (frame < 5 || (frame < 600 && frame % 60 == 0)) {
             char what[32];
