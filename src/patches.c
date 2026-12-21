@@ -136,6 +136,13 @@ int ecd_patch_libunity(const so_module *unity)
      * are reloaded right after) become NOPs; the statistic stays 0. */
     failed += write_checked(unity, 0x3a4750, 0xebf2c11d, ARM_NOP, "draw timing (before)") < 0;
     failed += write_checked(unity, 0x3a4780, 0xebf2c111, ARM_NOP, "draw timing (after)") < 0;
+    /* Multithreaded rendering. libunity+0x2a4498 reads PlayerSettings
+     * m_MobileMTRendering (+0x75) for the device creation at 0x1fa814,
+     * its only caller. Returning 1 makes Unity create a GfxDeviceClient
+     * and run the GLES2 device on its UnityGfxDeviceWorker thread.
+     * Original: ldrb r0, [r0, #0x75]. */
+    failed += write_checked(unity, 0x2a4498, 0xe5d00075, 0xe3a00001 /* mov r0, #1 */,
+                            "MT rendering") < 0;
     so_flush_caches(unity);
     return failed ? -1 : 0;
 }
