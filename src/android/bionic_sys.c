@@ -186,11 +186,31 @@ uint64_t bionic_get_unix_us(void) {
     return base + sceKernelGetProcessTimeWide();
 }
 
+/* Splits microseconds into seconds and the rest. The Cortex-A9 has no
+ * divide instruction, so a 64-bit division is a slow library call; each
+ * thread remembers where the current second began (one cache per clock)
+ * and divides only when a call lands in another second. */
+typedef struct { uint64_t start; uint32_t sec; } sec_cache;
+static __thread sec_cache t_sec_cache[2];
+static inline uint32_t split_us(int clock, uint64_t us, uint32_t *rem) {
+    sec_cache *c = &t_sec_cache[clock];
+    uint64_t d = us - c->start;
+    if (us < c->start || d >= 1000000ULL) {
+        c->sec = (uint32_t)(us / 1000000ULL);
+        c->start = (uint64_t)c->sec * 1000000ULL;
+        d = us - c->start;
+    }
+    *rem = (uint32_t)d;
+    return c->sec;
+}
+
 int bionic_clock_gettime(int clk_id, struct timespec *tp) {
     if (!tp) { errno = EFAULT; return -1; }
-    uint64_t us = (clk_id == 0) ? bionic_get_unix_us() : sceKernelGetProcessTimeWide();
-    tp->tv_sec  = (time_t)(us / 1000000ULL);
-    tp->tv_nsec = (long)((us % 1000000ULL) * 1000ULL);
+    int wall = clk_id == 0;
+    uint64_t us = wall ? bionic_get_unix_us() : sceKernelGetProcessTimeWide();
+    uint32_t rem;
+    tp->tv_sec  = (time_t)split_us(wall, us, &rem);
+    tp->tv_nsec = (long)(rem * 1000u);
     return 0;
 }
 int bionic_clock_getres(int clk_id, struct timespec *res) {
@@ -201,9 +221,9 @@ int bionic_clock_getres(int clk_id, struct timespec *res) {
 int bionic_gettimeofday(struct timeval *tv, void *tz) {
     (void)tz;
     if (!tv) { errno = EFAULT; return -1; }
-    uint64_t us = bionic_get_unix_us();
-    tv->tv_sec  = (time_t)(us / 1000000ULL);
-    tv->tv_usec = (suseconds_t)(us % 1000000ULL);
+    uint32_t rem;
+    tv->tv_sec  = (time_t)split_us(1, bionic_get_unix_us(), &rem);
+    tv->tv_usec = (suseconds_t)rem;
     return 0;
 }
 int bionic_nanosleep(const struct timespec *req, struct timespec *rem) {
