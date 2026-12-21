@@ -199,6 +199,12 @@ static void run_unity(void)
 #ifndef ECD_RELEASE
         ecd_monoprof_frame();
         ecd_sitprof_main_frame(frame);
+        if (frame < 3) {
+            char what[24];
+            snprintf(what, sizeof(what), "frame %u", frame);
+            mono_gc_vita_cpu_report(what);
+            LOGI("level-load wait loop: %u polls so far", (unsigned)ecd_unity_integrate_polls());
+        }
 #endif
         if (frame < 5 || (frame < 600 && frame % 60 == 0)) {
             char what[32];
@@ -499,6 +505,9 @@ int main(void)
 #ifndef ECD_RELEASE
         ecd_impcount_install(&s_mods[i], k_libs[i]);
 #endif
+        if (i == 2 && ecd_patch_libunity(&s_mods[2]) < 0)
+            fatal("libunity.so does not match version 4.17.6.\n\n"
+                  "Run make_game_data.py again on the 4.17.6 APK.");
         if (i == 0) {
             if (ecd_patch_libmono(&s_mods[0]) < 0)
                 fatal("libmono.so does not match version 4.17.6.\n\n"

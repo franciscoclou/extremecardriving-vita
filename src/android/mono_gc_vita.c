@@ -608,3 +608,38 @@ void mono_gc_vita_dump_threads(void) {
         }
     }
 }
+
+#ifndef ECD_RELEASE
+/* CPU time of the calling thread and of every registered thread since
+ * the previous call (development builds): which thread a slow stretch
+ * actually ran on. Threads vitaGL or the SDK create are not listed. */
+void mono_gc_vita_cpu_report(const char *label)
+{
+    static struct { int tid; uint64_t run; } prev[MAX_GC_THREADS + 1];
+    static uint64_t prev_wall;
+    uint64_t wall = sceKernelGetProcessTimeWide();
+    int tids[MAX_GC_THREADS + 1], n = 0;
+    tids[n++] = sceKernelGetThreadId();
+    for (int i = 0; i < MAX_GC_THREADS; i++)
+        if (g_gc_threads[i].active && g_gc_threads[i].tid != tids[0]) tids[n++] = g_gc_threads[i].tid;
+    LOGI("CPU %s: %.0f ms wall", label, prev_wall ? (wall - prev_wall) / 1000.0 : 0.0);
+    for (int k = 0; k < n; k++) {
+        SceKernelThreadInfo ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.size = sizeof(ti);
+        if (sceKernelGetThreadInfo((SceUID)tids[k], &ti) < 0) continue;
+        uint64_t run = ti.runClocks, before = 0;
+        int slot = -1;
+        for (int j = 0; j <= MAX_GC_THREADS; j++)
+            if (prev[j].tid == tids[k]) { slot = j; break; }
+        if (slot < 0)
+            for (int j = 0; j <= MAX_GC_THREADS; j++)
+                if (!prev[j].tid) { slot = j; prev[j].tid = tids[k]; prev[j].run = 0; break; }
+        if (slot >= 0) { before = prev[slot].run; prev[slot].run = run; }
+        if (run - before >= 20000)
+            LOGI("CPU   %-28s %7.0f ms (prio %d, cpu mask %#x)", ti.name, (run - before) / 1000.0,
+                 (int)ti.currentPriority, (unsigned)ti.currentCpuAffinityMask);
+    }
+    prev_wall = wall;
+}
+#endif

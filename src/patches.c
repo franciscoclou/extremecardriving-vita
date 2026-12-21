@@ -11,8 +11,11 @@
 
 #include "android/mono_gc_vita.h"
 #include "platform/log.h"
+#include "platform/platform.h"
 
+#include <psp2/kernel/threadmgr.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* Hook `addr` to `dst` if the word there is still `preimage`. */
 static int hook_checked(const so_module *mod, uint32_t addr, uint32_t preimage,
@@ -66,4 +69,49 @@ int ecd_unity_disable_dynamic_batching(const so_module *unity)
     settings[0x43] = 0;
     LOGI("patch dynamic batching: off (BuildSettings %p)", settings);
     return 0;
+}
+
+/* libunity+0x2f6424: PersistentManager "has objects to integrate"
+ * (lock +0x8c, list head +0xf4 != itself, unlock). Its only caller is
+ * the level-load wait loop FUN_0029f910, which sleeps 20 ms when this
+ * is false and otherwise loops straight back into integration: during
+ * the first level load it spun 745,000 times, 7.7 s of CPU in 8 s, for
+ * nothing, since the loading thread (another core) is the critical
+ * path. Same logic here plus a 200 us sleep when it is true: the same
+ * 8.0 s load with 2.8 s of game-thread CPU (Vita, 2026-12-21).
+ * Development builds take another value from loadspin.txt. */
+typedef void (*mutex_fn)(void *);
+static mutex_fn s_pm_lock, s_pm_unlock;
+static int s_integrate_sleep_us = 200;
+static uint32_t s_integrate_calls;
+
+static int has_objects_to_integrate(uint8_t *pm)
+{
+    s_pm_lock(pm + 0x8c);
+    void *head = *(void **)(pm + 0xf4);
+    s_pm_unlock(pm + 0x8c);
+    int r = head != (void *)(pm + 0xf4);
+    s_integrate_calls++;
+    if (r && s_integrate_sleep_us) sceKernelDelayThread(s_integrate_sleep_us);
+    return r;
+}
+
+uint32_t ecd_unity_integrate_polls(void) { return s_integrate_calls; }
+
+int ecd_patch_libunity(const so_module *unity)
+{
+    s_pm_lock = (mutex_fn)(unity->load_addr + 0x319a78);
+    s_pm_unlock = (mutex_fn)(unity->load_addr + 0x319a68);
+#ifndef ECD_RELEASE
+    FILE *f = fopen(DATA_PATH "loadspin.txt", "r");
+    if (f) {
+        if (fscanf(f, "%d", &s_integrate_sleep_us) != 1) s_integrate_sleep_us = 200;
+        fclose(f);
+    }
+    LOGI("patch: integrate-poll sleep %d us", s_integrate_sleep_us);
+#endif
+    int failed = hook_checked(unity, 0x2f6424, 0xe92d4070, (void *)&has_objects_to_integrate,
+                              "HasObjectsToIntegrate") < 0;
+    so_flush_caches(unity);
+    return failed ? -1 : 0;
 }

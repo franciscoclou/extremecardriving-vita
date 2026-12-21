@@ -148,6 +148,7 @@ void ecd_impcount_bench(void)
 #include "android/mono_gc_vita.h"
 #include "platform/platform.h"
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 
 /* Read speed of a block: 16 KB (L1), then 2 MB (DRAM). Uncached
  * memory would show up as ~10x slower in the 16 KB case. */
@@ -180,7 +181,9 @@ void ecd_mem_bench(const void *lib, size_t lib_len)
 
     /* Memory card: sequential read speed of game.obb by block size, each
      * size on a different 8 MB region (no cache effects). */
-    SceUID fd = sceIoOpen(DATA_PATH "game.obb", SCE_O_RDONLY, 0);
+    SceIoStat st;   /* opt-in: takes ~3.5 s */
+    SceUID fd = sceIoGetstat(DATA_PATH "benchcard", &st) < 0 ? -1
+              : sceIoOpen(DATA_PATH "game.obb", SCE_O_RDONLY, 0);
     void *buf = malloc(4 * 1024 * 1024);
     if (fd >= 0 && buf) {
         static const uint32_t bs[] = { 16 * 1024, 64 * 1024, 256 * 1024, 1024 * 1024, 4096 * 1024 };

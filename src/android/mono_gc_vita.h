@@ -41,6 +41,9 @@ int   bs_gc_handle_pthread_kill(pthread_t pt, int sig);
 /* Arena stats for [PERF] telemetry */
 void  mono_gc_vita_get_stats(uint32_t *total_mb, uint32_t *used_mb, uint32_t *peak_mb);
 void  mono_gc_vita_dump_threads(void);   /* logs Boehm's GC_threads (development aid) */
+#ifndef ECD_RELEASE
+void  mono_gc_vita_cpu_report(const char *label);   /* per-thread CPU time since last call */
+#endif
 
 #ifdef __cplusplus
 }
