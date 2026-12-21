@@ -4,6 +4,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdint.h>
 
 #include <psp2/common_dialog.h>
@@ -32,7 +33,7 @@ static int s_gl_inited;
  * and never freed when only the frame callback is set. */
 static GLboolean splash_frame(const vglSplashDetails *d) { return d->must_stop; }
 
-void ecd_gl_init(void)
+static void gl_init_now(void)
 {
     SceKernelFreeMemorySizeInfo info;
     int ram_threshold = 0x1000000;
@@ -54,6 +55,41 @@ void ecd_gl_init(void)
     s_gl_inited = 1;
     LOGI("vitaGL up in %u ms (RAM pool %d MB)", (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000),
          ECD_GL_RAM_POOL >> 20);
+}
+
+/* vitaGL's start-up (1.1 s on the Vita, mostly loading the shader
+ * compiler) runs on its own thread from boot, overlapping the library
+ * loading and Mono's start; eglInitialize then only waits for it. */
+static SceUID s_gl_thread = -1;
+
+static int gl_init_thread(SceSize args, void *argp)
+{
+    (void)args; (void)argp;
+    gl_init_now();
+    return 0;
+}
+
+void ecd_gl_init_async(void)
+{
+    if (s_gl_inited || s_gl_thread >= 0) return;
+    s_gl_thread = sceKernelCreateThread("ecd_gl_init", gl_init_thread, 0x10000100, 256 * 1024, 0,
+                                        SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    if (s_gl_thread >= 0 && sceKernelStartThread(s_gl_thread, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_gl_thread);
+        s_gl_thread = -1;
+    }
+}
+
+void ecd_gl_init(void)
+{
+    if (s_gl_thread >= 0) {
+        uint64_t t0 = sceKernelGetProcessTimeWide();
+        sceKernelWaitThreadEnd(s_gl_thread, NULL, NULL);
+        sceKernelDeleteThread(s_gl_thread);
+        s_gl_thread = -1;
+        LOGI("waited %u ms for vitaGL", (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
+    }
+    gl_init_now();
 }
 
 void ecd_vita_show_error(const char *msg)

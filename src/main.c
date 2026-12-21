@@ -490,6 +490,7 @@ int main(void)
      * managed memory registered, starting with this one. */
     mono_gc_vita_init();
     bs_gc_register_thread((int)sceKernelGetThreadId(), pthread_self());
+    ecd_gl_init_async();
 
     for (i = 0; i < N_LIBS; i++) {
         int rc;

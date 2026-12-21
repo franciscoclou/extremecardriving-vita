@@ -19,5 +19,7 @@ void ecd_vita_show_error(const char *msg);
 /* Bring up vitaGL once (960x544, shader cache, memory pools). EGL's
  * eglInitialize calls it; so does ecd_vita_show_error if nothing has. */
 void ecd_gl_init(void);
+/* Starts ecd_gl_init's work on a thread; ecd_gl_init then waits for it. */
+void ecd_gl_init_async(void);
 
 #endif /* ECD_PLATFORM_H */
