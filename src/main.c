@@ -20,6 +20,8 @@
 #include "android/input.h"
 #include "game/pad.h"
 #include "android/mono_tune.h"
+#include "game/monoprof.h"
+#include "game/ilpatch.h"
 #include "game/prof.h"
 #include "game/impcount.h"
 #include "game/sitprof.h"
@@ -194,12 +196,19 @@ static void run_unity(void)
         }
         if (frame < 5) LOGI("nativeRender #%u", frame);
         r = render(env, player);
+#ifndef ECD_RELEASE
+        ecd_monoprof_frame();
+#endif
         if (frame < 5 || (frame < 600 && frame % 60 == 0)) {
             char what[32];
             LOGI("nativeRender #%u -> %d in %u ms", frame, r,
                  (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
             snprintf(what, sizeof(what), "up to frame %u", frame);
             ecd_io_stats(what);
+        }
+        {
+            static int il_done;
+            if (!il_done) il_done = ecd_ilpatch_apply();
         }
         if (frame == 2) ecd_obb_rcache_save();   /* start-up's scattered OBB reads are over */
         if (frame == 0) {
@@ -495,6 +504,7 @@ int main(void)
                       "Run make_game_data.py again on the 4.17.6 APK.");
             mono_gc_vita_bind_libmono(&s_mods[0]);
             ecd_pad_bind(libmono_sym);
+            ecd_ilpatch_bind(libmono_sym);
             ecd_mono_tune_bind(libmono_sym);
 #ifndef ECD_RELEASE
             ecd_prof_bind(libmono_sym);
@@ -505,6 +515,7 @@ int main(void)
     LOGI("%d imports left unresolved across %d libraries", unresolved, N_LIBS);
 #ifndef ECD_RELEASE
     ecd_impcount_bench();
+    ecd_mem_bench((void *)s_mods[0].load_addr, s_mods[0].text_size);
     ecd_tls_selftest();
     ecd_sitprof_install(&s_mods[2], &s_mods[0]);
     bionic_setenv("GC_PRINT_STATS", "1", 1);   /* Boehm: time and roots of each GC */
