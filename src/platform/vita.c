@@ -23,6 +23,15 @@ static int s_gl_inited;
  * passed as the threshold, vitaGL takes no common-dialog memory. */
 #define SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE 0x8C6000
 
+/* vitaGL's boot splash runs on its own thread until the first scene,
+ * then fades out for a fixed second while that first glClear waits
+ * (1006 ms on the Vita, 2026-12-21). With a frame callback of our own it
+ * ends on the next frame instead: black until Unity's splash. Only the
+ * frame callback: custom init/term callbacks hung frame 1 on the Vita.
+ * The cost is vitaGL's unused logo model (~340 KB of its pool), loaded
+ * and never freed when only the frame callback is set. */
+static GLboolean splash_frame(const vglSplashDetails *d) { return d->must_stop; }
+
 void ecd_gl_init(void)
 {
     SceKernelFreeMemorySizeInfo info;
@@ -38,6 +47,7 @@ void ecd_gl_init(void)
     info.size = sizeof(info);
     if (sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user - ECD_GL_RAM_POOL > ram_threshold)
         ram_threshold = info.size_user - ECD_GL_RAM_POOL;
+    vglSetupCustomSplashscreen(NULL, NULL, splash_frame, GL_TRUE);
     vglInitWithCustomThreshold(0x100000, 960, 544, ram_threshold, 0, ECD_GL_PHYCONT_FREE,
                                SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE, SCE_GXM_MULTISAMPLE_NONE);
     vglWaitVblankStart(GL_TRUE);

@@ -602,6 +602,18 @@ static void w_glBufferSubData(GLenum t, GLintptr off, GLsizeiptr size, const voi
     s_bsd_us += sceKernelGetProcessTimeWide() - t0_;
 }
 
+/* The first clears of a run: one took ~1 s on the Vita at boot. */
+static void w_glClear(GLbitfield mask)
+{
+    static int n;
+    if (n >= 4) { glClear(mask); return; }
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    glClear(mask);
+    LOGI("GL: glClear #%d (%#x) took %u us", n, (unsigned)mask,
+         (unsigned)(sceKernelGetProcessTimeWide() - t0));
+    n++;
+}
+
 static EGLBoolean e_eglSwapBuffers(EGLDisplay d, EGLSurface s)
 {
     uint64_t start = sceKernelGetProcessTimeWide(), now;
@@ -609,7 +621,7 @@ static EGLBoolean e_eglSwapBuffers(EGLDisplay d, EGLSurface s)
     vglSwapBuffers(GL_FALSE);
     now = sceKernelGetProcessTimeWide();
     if (s_frames++ == 0) {
-        LOGI("EGL: first eglSwapBuffers");
+        LOGI("EGL: first eglSwapBuffers (vglSwapBuffers %u us)", (unsigned)(now - start));
         s_window_start = now;
     } else {
         uint32_t cpu = (uint32_t)(start - s_swap_end);
@@ -680,7 +692,7 @@ const so_default_dynlib ecd_gles_dynlib[] = {
     D(glActiveTexture), D(glAttachShader), D(glBindBuffer),
     W(glBindFramebuffer), D(glBindRenderbuffer), D(glBindTexture),
     D(glBlendEquationSeparate), D(glBlendFuncSeparate), D(glBlendFunc), D(glBlendEquation),
-    W(glBufferData), W(glBufferSubData), D(glCheckFramebufferStatus), D(glClear),
+    W(glBufferData), W(glBufferSubData), D(glCheckFramebufferStatus), W(glClear),
     D(glClearStencil), D(glColorMask), D(glCopyTexSubImage2D), D(glCreateProgram),
     D(glCreateShader), D(glCullFace), D(glDeleteBuffers), D(glDeleteFramebuffers),
     D(glDeleteRenderbuffers), D(glDeleteShader), D(glDeleteTextures),
