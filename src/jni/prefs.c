@@ -4,13 +4,20 @@
  * type: i (int), l (long), f (float), b (boolean), s (string). Keys and
  * string values escape backslash, tab, CR and LF as \\ \t \r \n.
  * The file is written to <name>.tmp and renamed over the old one, so a
- * crash mid-save keeps the previous version. */
+ * crash mid-save keeps the previous version.
+ *
+ * The game commits every 2 s while driving (one encrypted counter
+ * changes), and a save to the memory card takes 30-45 ms, which dropped
+ * two or three frames each time (measured on the Vita 2026-12-21). So
+ * commit only copies the file's text into memory, and a writer thread
+ * does the I/O; a newer copy replaces one not yet written. */
 #include "jni/prefs.h"
 #include "platform/log.h"
 #include "platform/platform.h"
 
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +36,8 @@ struct ecd_prefs {
     entry *e;
     int n, cap;
     int dirty;
+    char *pending;          /* text waiting for the writer, or NULL */
+    size_t pending_len;
     struct ecd_prefs *next;
 };
 
@@ -57,15 +66,29 @@ static void unescape(char *s)
     *d = 0;
 }
 
-static void put_escaped(FILE *f, const char *s)
+typedef struct { char *p; size_t n, cap; } sbuf;
+
+static void sb_putc(sbuf *b, char c)
+{
+    if (b->n == b->cap) {
+        size_t cap = b->cap ? b->cap * 2 : 1024;
+        char *np = realloc(b->p, cap);
+        if (!np) return;
+        b->p = np;
+        b->cap = cap;
+    }
+    b->p[b->n++] = c;
+}
+
+static void put_escaped(sbuf *b, const char *s)
 {
     for (; *s; s++) {
         switch (*s) {
-        case '\\': fputs("\\\\", f); break;
-        case '\t': fputs("\\t", f); break;
-        case '\n': fputs("\\n", f); break;
-        case '\r': fputs("\\r", f); break;
-        default: fputc(*s, f);
+        case '\\': sb_putc(b, '\\'); sb_putc(b, '\\'); break;
+        case '\t': sb_putc(b, '\\'); sb_putc(b, 't'); break;
+        case '\n': sb_putc(b, '\\'); sb_putc(b, 'n'); break;
+        case '\r': sb_putc(b, '\\'); sb_putc(b, 'r'); break;
+        default: sb_putc(b, *s);
         }
     }
 }
@@ -244,38 +267,91 @@ void ecd_prefs_clear(ecd_prefs *p)
     pthread_mutex_unlock(&s_lock);
 }
 
-void ecd_prefs_commit(ecd_prefs *p)
+static pthread_cond_t s_wake = PTHREAD_COND_INITIALIZER;
+static pthread_t s_writer;
+static int s_writer_started;
+
+/* Writes one file's text: <name>.txt.tmp, then rename over <name>.txt. */
+static void write_file(const ecd_prefs *p, const char *text, size_t len)
 {
     char path[160], tmp[168];
-    FILE *f;
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    sceIoMkdir(DATA_PATH "files", 0777);
+    sceIoMkdir(PREFS_DIR, 0777);
+    file_path(p, path, sizeof(path), "");
+    file_path(p, tmp, sizeof(tmp), ".tmp");
+    FILE *f = fopen(tmp, "wb");
+    if (!f) {
+        LOGW("prefs: cannot write %s", tmp);
+        return;
+    }
+    size_t w = fwrite(text, 1, len, f);
+    if (fclose(f) == 0 && w == len) {
+        sceIoRemove(path);
+        sceIoRename(tmp, path);
+    }
+    LOGV("prefs: wrote %u bytes to %s in %.1f ms", (unsigned)len, path,
+         (sceKernelGetProcessTimeWide() - t0) / 1000.0);
+    (void)t0;   /* used only by LOGV (verbose builds) */
+}
+
+static void *writer_main(void *arg)
+{
+    (void)arg;
+    pthread_mutex_lock(&s_lock);
+    for (;;) {
+        ecd_prefs *p;
+        for (p = s_all; p && !p->pending; p = p->next) {}
+        if (!p) {
+            pthread_cond_wait(&s_wake, &s_lock);
+            continue;
+        }
+        char *text = p->pending;
+        size_t len = p->pending_len;
+        p->pending = NULL;
+        pthread_mutex_unlock(&s_lock);
+        write_file(p, text, len);   /* p's name never changes */
+        free(text);
+        pthread_mutex_lock(&s_lock);
+    }
+    return NULL;
+}
+
+void ecd_prefs_commit(ecd_prefs *p)
+{
+    sbuf b = { 0 };
 
     pthread_mutex_lock(&s_lock);
     if (!p->dirty) {
         pthread_mutex_unlock(&s_lock);
         return;
     }
-    sceIoMkdir(DATA_PATH "files", 0777);
-    sceIoMkdir(PREFS_DIR, 0777);
-    file_path(p, path, sizeof(path), "");
-    file_path(p, tmp, sizeof(tmp), ".tmp");
-    f = fopen(tmp, "wb");
-    if (!f) {
-        LOGW("prefs: cannot write %s", tmp);
-        pthread_mutex_unlock(&s_lock);
-        return;
-    }
     for (int i = 0; i < p->n; i++) {
-        fputc(p->e[i].type, f);
-        fputc('\t', f);
-        put_escaped(f, p->e[i].key);
-        fputc('\t', f);
-        put_escaped(f, p->e[i].val);
-        fputc('\n', f);
+        sb_putc(&b, p->e[i].type);
+        sb_putc(&b, '\t');
+        put_escaped(&b, p->e[i].key);
+        sb_putc(&b, '\t');
+        put_escaped(&b, p->e[i].val);
+        sb_putc(&b, '\n');
     }
-    if (fclose(f) == 0) {
-        sceIoRemove(path);
-        if (sceIoRename(tmp, path) >= 0) p->dirty = 0;
+    if (!s_writer_started) {
+        pthread_attr_t a;
+        pthread_attr_init(&a);
+        pthread_attr_setstacksize(&a, 64 * 1024);
+        s_writer_started = pthread_create(&s_writer, &a, writer_main, NULL) == 0;
+        pthread_attr_destroy(&a);
     }
-    LOGI("prefs: saved %d entries to %s", p->n, path);
+    if (!s_writer_started) {        /* no thread: write here */
+        pthread_mutex_unlock(&s_lock);
+        write_file(p, b.p ? b.p : "", b.n);
+        free(b.p);
+        pthread_mutex_lock(&s_lock);
+    } else {
+        free(p->pending);           /* superseded, never written */
+        p->pending = b.p ? b.p : calloc(1, 1);
+        p->pending_len = b.n;
+        pthread_cond_signal(&s_wake);
+    }
+    p->dirty = 0;
     pthread_mutex_unlock(&s_lock);
 }
