@@ -62,13 +62,15 @@ static inline unsigned hash_tid(int tid)
 }
 
 /* The entry of the calling thread, or NULL. Only the owning thread
- * changes an entry once it is published, so no lock is needed here. */
+ * changes an entry once it is published, and only the owning thread
+ * looks for its own tid, so plain (relaxed) loads are enough: a dmb
+ * costs dozens of cycles on the A9, and this runs on every access. */
 static tls_thread *find(int tid)
 {
     unsigned h = hash_tid(tid);
     for (int i = 0; i < TLS_THREADS; i++) {
         tls_thread *t = &s_threads[(h + i) & (TLS_THREADS - 1)];
-        int v = __atomic_load_n(&t->tid, __ATOMIC_ACQUIRE);
+        int v = __atomic_load_n(&t->tid, __ATOMIC_RELAXED);
         if (v == tid) return t;
         if (v == TID_FREE) return NULL;
     }
@@ -98,8 +100,9 @@ static tls_thread *insert(int tid)
 
 static uintptr_t object_offset(struct __emutls_object *obj)
 {
-    uintptr_t off = __atomic_load_n(&obj->loc.offset, __ATOMIC_ACQUIRE);
-    if (off) return off;
+    /* Relaxed: the offset is the only thing read through it. */
+    uintptr_t off = __atomic_load_n(&obj->loc.offset, __ATOMIC_RELAXED);
+    if (__builtin_expect(off != 0, 1)) return off;
     lock();
     off = obj->loc.offset;
     if (!off) {
@@ -118,7 +121,7 @@ void *__emutls_get_address(void *object)
     tls_thread *t = find(tid);
     if (!t && !(t = insert(tid))) abort();   /* more than 512 live threads */
 
-    if (off > t->n) {
+    if (__builtin_expect(off > t->n, 0)) {
         size_t n = off + 16;
         void **s = realloc(t->slots, n * sizeof(void *));
         if (!s) abort();
@@ -127,7 +130,7 @@ void *__emutls_get_address(void *object)
         t->n = n;
     }
     void *p = t->slots[off - 1];
-    if (!p) {
+    if (__builtin_expect(!p, 0)) {
         size_t align = obj->align < sizeof(void *) ? sizeof(void *) : obj->align;
         p = memalign(align, obj->size ? obj->size : 1);
         if (!p) abort();
