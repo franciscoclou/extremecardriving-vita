@@ -123,6 +123,26 @@ From `ux0:data/ecds/debug.log` (times in ms since boot):
 - all constructors (1 + 1 + 237) ran without a fault, in 3 ms
 - whole boot to the dialog: 2.2 s, most of it reading libunity (0.9 s)
 
+### Mono on the Vita (2026-12-21, real hardware, `src/mono_smoke.c`)
+
+- `mono_set_dirs` / `mono_set_assemblies_path` must get a path **without
+  a colon**: Mono splits MONO_PATH at `:` ("'ux0' in MONO_PATH doesn't
+  exist"). `/assets/bin/Data/Managed` works (bionic_io maps a leading `/`
+  to `ux0:data/ecds/`).
+- Boehm exits with "Mono requires /proc to be mounted." unless
+  `/proc/self/stat` exists (it reads the main stack base, field 28):
+  `bionic_io_write_proc_self` must run before `mono_jit_init_version`.
+- With both: `mono_jit_init_version("ecds", "v2.0.50727")` 1.98 s (most
+  of it mscorlib), JIT of `String.Concat` and the call +50 ms,
+  Assembly-CSharp + UnityEngine open and `CarController` found +300 ms, a
+  full `mono_gc_collect` +31 ms. `mono_gc_max_generation()` is 0 (Boehm).
+  The collect stops one other Mono thread by `tkill(sig 30)` and restarts
+  it with 24, both handled by mono_gc_vita.c's cooperative path. ~1 MB of
+  user memory used. Mono probes `<assembly>.dll.so` (AOT images) through
+  dlopen; there are none, everything is JIT-compiled.
+- `MONO_DEBUG=explicit-null-checks` is set through bionic_getenv (no
+  SIGSEGV-based null checks on the Vita).
+
 ## Game side (C#)
 
 `assets/bin/Data/Managed/`: Assembly-CSharp (+firstpass), UnityScript,
