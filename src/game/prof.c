@@ -158,7 +158,9 @@ static void report_settings(void)
          get_int("QualitySettings", "get_antiAliasing"), get_int("QualitySettings", "get_masterTextureLimit"));
 }
 
-/* Game thread, once per frame (from eglSwapBuffers). */
+/* Game thread, once per frame, after nativeRender (main.c). eglSwapBuffers
+ * is no place for it: with multithreaded rendering it runs on Unity's
+ * GfxDeviceWorker thread, which Mono does not know. */
 void ecd_prof_frame(void)
 {
     static int gcs = -1;

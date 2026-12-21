@@ -199,6 +199,7 @@ static void run_unity(void)
         r = render(env, player);
 #ifndef ECD_RELEASE
         ecd_monoprof_frame();
+        ecd_prof_frame();
         ecd_sitprof_main_frame(frame);
         if (frame < 3) {
             char what[24];

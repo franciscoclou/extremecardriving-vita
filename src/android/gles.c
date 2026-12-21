@@ -25,7 +25,6 @@
 #include <string.h>
 #include <vitaGL.h>
 
-#include "game/prof.h"
 
 #define SOFTFP __attribute__((pcs("aapcs")))
 
@@ -634,7 +633,6 @@ static EGLBoolean e_eglSwapBuffers(EGLDisplay d, EGLSurface s)
     }
     s_swap_end = now;
     s_draws = 0;
-    ecd_prof_frame();
     s_window_frames++;
     if (now - s_window_start >= 5000000) {
         unsigned n = s_window_frames ? s_window_frames : 1;
