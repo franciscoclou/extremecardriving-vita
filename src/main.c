@@ -18,6 +18,7 @@
 #include "android/bionic_sys.h"
 #include "android/dynlib.h"
 #include "android/input.h"
+#include "game/pad.h"
 #include "android/mono_gc_vita.h"
 #include "jni/unity_jni.h"
 #include "loader/so_util.h"
@@ -56,6 +57,7 @@ int _vshKernelSearchModuleByName(const char *name, int *unk);
 static const char *const k_libs[] = { "libmono.so", "libmain.so", "libunity.so" };
 #define N_LIBS (int)(sizeof(k_libs) / sizeof(k_libs[0]))
 static so_module s_mods[N_LIBS];
+static void *libmono_sym(const char *name) { return (void *)so_symbol(&s_mods[0], name); }
 
 static void fatal(const char *fmt, ...)
 {
@@ -473,6 +475,7 @@ int main(void)
                 fatal("libmono.so does not match version 4.17.6.\n\n"
                       "Run make_game_data.py again on the 4.17.6 APK.");
             mono_gc_vita_bind_libmono(&s_mods[0]);
+            ecd_pad_bind(libmono_sym);
         }
         so_flush_caches(&s_mods[i]);
     }

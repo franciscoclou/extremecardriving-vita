@@ -19,6 +19,7 @@
  * drains them all within the frame.
  */
 #include "android/input.h"
+#include "game/pad.h"
 #include "platform/log.h"
 
 #include <psp2/ctrl.h>
@@ -156,7 +157,8 @@ static void poll_touch(void)
 
 /* Vita buttons -> Android keycodes. Unity maps these to KeyCode: BACK is
  * Escape (Unity games' back/close), BUTTON_A..START are JoystickButton0..,
- * the D-pad keys are the arrow keys. */
+ * the D-pad keys are the arrow keys. Start is BACK too (pause); driving
+ * itself goes through game/pad.c. */
 static const struct { uint32_t btn; int32_t key; int32_t source; const char *name; } k_keys[] = {
     { SCE_CTRL_CIRCLE,   4,   AINPUT_SOURCE_GAMEPAD, "BACK" },
     { SCE_CTRL_CROSS,    96,  AINPUT_SOURCE_GAMEPAD, "BUTTON_A" },
@@ -164,7 +166,7 @@ static const struct { uint32_t btn; int32_t key; int32_t source; const char *nam
     { SCE_CTRL_TRIANGLE, 100, AINPUT_SOURCE_GAMEPAD, "BUTTON_Y" },
     { SCE_CTRL_LTRIGGER, 102, AINPUT_SOURCE_GAMEPAD, "BUTTON_L1" },
     { SCE_CTRL_RTRIGGER, 103, AINPUT_SOURCE_GAMEPAD, "BUTTON_R1" },
-    { SCE_CTRL_START,    108, AINPUT_SOURCE_GAMEPAD, "BUTTON_START" },
+    { SCE_CTRL_START,    4,   AINPUT_SOURCE_GAMEPAD, "BACK (Start)" },
     { SCE_CTRL_SELECT,   109, AINPUT_SOURCE_GAMEPAD, "BUTTON_SELECT" },
     { SCE_CTRL_UP,       19,  AINPUT_SOURCE_DPAD,    "DPAD_UP" },
     { SCE_CTRL_DOWN,     20,  AINPUT_SOURCE_DPAD,    "DPAD_DOWN" },
@@ -191,6 +193,7 @@ static void poll_buttons(void)
         e->down_ns = e->time_ns;
     }
     s_buttons = c.buttons;
+    ecd_pad_frame(&c);
 }
 
 void ecd_input_init(void)
