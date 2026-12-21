@@ -487,7 +487,10 @@ int bionic_open(const char *path, int flags, ...) {
             nflags |= O_CREAT;
         }
     }
-    return open(mapped, nflags, mode);
+    int fd = open(mapped, nflags, mode);
+    if (fd < 0 && (strstr(path, ".dll") || strstr(path, "Managed")))
+        LOGI("[IO] open(\"%s\") -> \"%s\": failed", path, mapped);
+    return fd;
 }
 
 int bionic_close(int fd) {
@@ -694,6 +697,7 @@ FILE *bionic_fopen(const char *path, const char *mode) {
     }
     FILE *f = fopen(mapped, mode);
     if (f) setvbuf(f, NULL, _IOFBF, 64 * 1024);
+    else if (strstr(path, ".dll") || strstr(path, "Managed")) LOGI("[IO] fopen(\"%s\") -> \"%s\": failed", path, mapped);
     return f;
 }
 
@@ -842,7 +846,10 @@ int bionic_stat(const char *path, stat_bionic *buf) {
     bionic_io_remap_path(path, mapped, sizeof(mapped));
     if (is_archive_subpath(mapped)) { errno = ENOENT; return -1; }
     struct stat st;
-    if (stat(mapped, &st) != 0) return -1;
+    if (stat(mapped, &st) != 0) {
+        if (strstr(path, ".dll") || strstr(path, "Managed")) LOGI("[IO] stat(\"%s\") -> \"%s\": not found", path, mapped);
+        return -1;
+    }
     stat_newlib_to_bionic(&st, buf);
     return 0;
 }

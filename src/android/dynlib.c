@@ -31,6 +31,18 @@ extern void __cxa_begin_cleanup(void);
 extern void __cxa_call_unexpected(void);
 extern void __cxa_type_match(void);
 
+/* libunity hands Mono its own file opener (FUN_003e2ed8 passes
+ * 0x3e2dd0/ddc/e04/e08/e18/eac), which only finds files inside the APK zip
+ * registered by nativeFile. We give nativeFile the unpacked data root, so
+ * keep Mono's default file mapping instead: it opens and maps through
+ * bionic_open/bs_rwx_mmap, which know ux0:data/ecds. */
+static void ecd_mono_file_map_override(void *open_fn, void *size_fn, void *fd_fn,
+                                       void *close_fn, void *map_fn, void *unmap_fn)
+{
+    (void)open_fn; (void)size_fn; (void)fd_fn; (void)close_fn; (void)map_fn; (void)unmap_fn;
+    LOGI("[MONO] mono_file_map_override from libunity ignored: assemblies load from the data folder");
+}
+
 static int bs_sigsetjmp(jmp_buf env, int savemask) { (void)savemask; return setjmp(env); }
 static void bs_siglongjmp(jmp_buf env, int val) { longjmp(env, val); }
 static int bs_putc(int c, FILE *f) { return bionic_fputc(c, f); }
@@ -112,6 +124,7 @@ static SFP double sfp_difftime(time_t t1, time_t t0) { return difftime(t1, t0); 
 
 const so_default_dynlib ecd_dynlib[] = {
     /* Added for ECDS 4.17.6 (src/android/libc_extra.c) */
+    { "mono_file_map_override", (uintptr_t)&ecd_mono_file_map_override },
     { "__aeabi_memcpy",   (uintptr_t)&ecd_aeabi_memcpy },
     { "__aeabi_memmove",  (uintptr_t)&ecd_aeabi_memmove },
     { "__aeabi_memset",   (uintptr_t)&ecd_aeabi_memset },
