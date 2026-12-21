@@ -426,8 +426,11 @@ NGUI drives the menus and the HUD; IMGUI is not involved. Driving goes
 (`CarControl.logic`), which reads `Manager.controls` (0 steering wheel:
 `GameLogic.steer.wheelAngleScaledToOne`; 1 tilt: `Input.acceleration.x`;
 2 arrows: `dirLeft + dirRight`) and the floats `GameLogic.gas`,
-`brakes`, `handbreak`. `dirLeft` is -1..0, `dirRight` 0..1, the others
-0..1. The HUD buttons call `GameLogic.Gas(bool)`/`Brake`/`Handbrake`/
+`brakes`, `handbreak`. `dirLeft` is -1..0, `dirRight` 0..1, `gas` and
+`handbreak` 0..1, and **`brakes` 0..-1**: `IncrementBrake` subtracts and
+clamps at -1, SendInput uses `-brakes`, while the brake lights
+(`CarControl.Update`) use `Mathf.Abs(brakes)`, so +1 lights them without
+braking. The HUD buttons call `GameLogic.Gas(bool)`/`Brake`/`Handbrake`/
 `DirLeft`/`DirRight` through NGUI event bindings in the scene; those
 start `InvokeRepeating("IncrementGas", ...)` etc., which ramp the field
 by 0.075 (handbrake 0.085) per 0.1 s. Nothing in code calls them.
@@ -435,7 +438,9 @@ by 0.075 (handbrake 0.085) per 0.1 s. Nothing in code calls them.
 `GetButton("Jump")`) belongs to another car class and does not move this
 one. `CarMain.Update` has PC debug keys only (GetKeyDown 'p', 'r', F1-F6,
 ...). Other GameLogic methods used by the pad: `NextCamera()`,
-`SwitchCarLights()`, `PlayHorn(bool)`.
+`SwitchCarLights()`, `PlayHorn(bool)`, `Reset()` (the HUD's reset
+button: `GUIGameLogic.Reset` -> `GameLogic.Reset`, lifts the car 3 units
+and straightens it).
 
 So `src/game/pad.c` finds the live GameLogic with
 `UnityEngine.Object.FindObjectOfType(Type)` through Mono's embedding API

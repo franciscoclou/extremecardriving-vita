@@ -157,10 +157,10 @@ static void poll_touch(void)
 
 /* Vita buttons -> Android keycodes. Unity maps these to KeyCode: BACK is
  * Escape (Unity games' back/close), BUTTON_A..START are JoystickButton0..,
- * the D-pad keys are the arrow keys. Start is BACK too (pause); driving
+ * the D-pad keys are the arrow keys. Start is BACK (pause; Circle resets the car); driving
  * itself goes through game/pad.c. */
 static const struct { uint32_t btn; int32_t key; int32_t source; const char *name; } k_keys[] = {
-    { SCE_CTRL_CIRCLE,   4,   AINPUT_SOURCE_GAMEPAD, "BACK" },
+    { SCE_CTRL_CIRCLE,   97,  AINPUT_SOURCE_GAMEPAD, "BUTTON_B" },   /* reset: game/pad.c */
     { SCE_CTRL_CROSS,    96,  AINPUT_SOURCE_GAMEPAD, "BUTTON_A" },
     { SCE_CTRL_SQUARE,   99,  AINPUT_SOURCE_GAMEPAD, "BUTTON_X" },
     { SCE_CTRL_TRIANGLE, 100, AINPUT_SOURCE_GAMEPAD, "BUTTON_Y" },

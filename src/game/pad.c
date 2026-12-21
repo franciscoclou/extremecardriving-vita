@@ -2,7 +2,8 @@
  * into the game's GameLogic component through Mono's embedding API.
  *
  * Assembly-CSharp's CarMain.SendInput reads GameLogic's float fields
- * gas, brakes, handbreak (0..1), dirLeft (-1..0) and dirRight (0..1);
+ * gas and handbreak (0..1), brakes (0..-1: SendInput uses -brakes, the
+ * brake lights Mathf.Abs(brakes)), dirLeft (-1..0) and dirRight (0..1);
  * the on-screen buttons only ramp them (GameLogic.Gas(bool) ->
  * InvokeRepeating("IncrementGas")). The keyboard axes the game also reads
  * (CarController.FixedUpdate: GetAxis "Horizontal"/"Vertical") belong to a
@@ -12,9 +13,10 @@
  * use (and once more when it is released), so touch keeps working.
  *
  * Mapping: left stick / D-pad left-right steer (analog on the stick),
- * R or Cross gas, L or Square brake/reverse (L1/R1 bits too: PSTV pads), Triangle handbrake,
- * Select next camera, D-pad up lights, D-pad down horn. Circle and Start
- * are Android BACK (input.c).
+ * R or Cross gas, L or Square brake/reverse (L1/R1 bits too: PSTV pads),
+ * Triangle handbrake, Circle reset the car (GameLogic.Reset, the HUD's
+ * reset button), Select next camera, D-pad up lights, D-pad down horn.
+ * Start is Android BACK (input.c).
  */
 #include "game/pad.h"
 #include "platform/log.h"
@@ -57,7 +59,7 @@ static const char *const k_fields[F_COUNT] = { "gas", "brakes", "handbreak", "di
 static int s_ready;          /* -1: gave up, 0: not bound yet, 1: classes found */
 static void *s_gl_class, *s_find, *s_gl_type;
 static void *s_field[F_COUNT];
-static void *s_next_camera, *s_switch_lights, *s_play_horn;
+static void *s_next_camera, *s_switch_lights, *s_play_horn, *s_reset;
 static uint32_t s_handle;    /* gchandle of the live GameLogic, 0 if none */
 static unsigned s_frame, s_found_frame, s_search_frame;
 static float s_last[F_COUNT];
@@ -108,9 +110,11 @@ static int bind_classes(void)
     s_next_camera = M.method_from_name(s_gl_class, "NextCamera", 0);
     s_switch_lights = M.method_from_name(s_gl_class, "SwitchCarLights", 0);
     s_play_horn = M.method_from_name(s_gl_class, "PlayHorn", 1);
+    s_reset = M.method_from_name(s_gl_class, "Reset", 0);
     s_gl_type = M.type_get_object(M.domain_get(), M.class_get_type(s_gl_class));
     s_ready = 1;
-    LOGI("PAD: bound GameLogic (camera %p, lights %p, horn %p)", s_next_camera, s_switch_lights, s_play_horn);
+    LOGI("PAD: bound GameLogic (camera %p, lights %p, horn %p, reset %p)",
+         s_next_camera, s_switch_lights, s_play_horn, s_reset);
     return 1;
 }
 
@@ -168,13 +172,13 @@ void ecd_pad_frame(const SceCtrlData *c)
     if (b & SCE_CTRL_LEFT) steer = -1.0f;
     if (b & SCE_CTRL_RIGHT) steer = 1.0f;
     v[F_GAS] = (b & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1 | SCE_CTRL_CROSS)) ? 1.0f : 0.0f;
-    v[F_BRAKES] = (b & (SCE_CTRL_LTRIGGER | SCE_CTRL_L1 | SCE_CTRL_SQUARE)) ? 1.0f : 0.0f;
+    v[F_BRAKES] = (b & (SCE_CTRL_LTRIGGER | SCE_CTRL_L1 | SCE_CTRL_SQUARE)) ? -1.0f : 0.0f;
     v[F_HANDBRAKE] = (b & SCE_CTRL_TRIANGLE) ? 1.0f : 0.0f;
     v[F_LEFT] = steer < 0 ? steer : 0.0f;
     v[F_RIGHT] = steer > 0 ? steer : 0.0f;
 
     for (int i = 0; i < F_COUNT; i++) active |= v[i] != 0.0f || s_last[i] != 0.0f;
-    active |= (pressed | released) & (SCE_CTRL_SELECT | SCE_CTRL_UP | SCE_CTRL_DOWN);
+    active |= (pressed | released) & (SCE_CTRL_SELECT | SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_CIRCLE);
     s_prev_buttons = b;
     if (!active || !bind_classes() || !(gl = game_logic())) {
         if (!active) memset(s_last, 0, sizeof(s_last));
@@ -186,6 +190,7 @@ void ecd_pad_frame(const SceCtrlData *c)
         M.field_set_value(gl, s_field[i], &v[i]);
         s_last[i] = v[i];
     }
+    if (pressed & SCE_CTRL_CIRCLE) call(s_reset, gl, NULL, "Reset");
     if (pressed & SCE_CTRL_SELECT) call(s_next_camera, gl, NULL, "NextCamera");
     if (pressed & SCE_CTRL_UP) call(s_switch_lights, gl, NULL, "SwitchCarLights");
     if ((pressed | released) & SCE_CTRL_DOWN) {
