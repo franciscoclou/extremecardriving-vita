@@ -38,10 +38,11 @@ static SOFTFP void w_glDepthRangef(GLclampf n, GLclampf f) { glDepthRangef(n, f)
 static SOFTFP void w_glLineWidth(GLfloat w) { glLineWidth(w); }
 static SOFTFP void w_glBlendColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) { (void)r; (void)g; (void)b; (void)a; }
 static SOFTFP void w_glTexParameterf(GLenum t, GLenum p, GLfloat v) { glTexParameterf(t, p, v); }
-static SOFTFP void w_glUniform1f(GLint l, GLfloat a) { glUniform1f(l, a); }
-static SOFTFP void w_glUniform2f(GLint l, GLfloat a, GLfloat b) { glUniform2f(l, a, b); }
-static SOFTFP void w_glUniform3f(GLint l, GLfloat a, GLfloat b, GLfloat c) { glUniform3f(l, a, b, c); }
-static SOFTFP void w_glUniform4f(GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { glUniform4f(l, a, b, c, d); }
+static GLint vloc(GLint l);   /* uniform location remap, see below */
+static SOFTFP void w_glUniform1f(GLint l, GLfloat a) { if ((l = vloc(l)) != -1) glUniform1f(l, a); }
+static SOFTFP void w_glUniform2f(GLint l, GLfloat a, GLfloat b) { if ((l = vloc(l)) != -1) glUniform2f(l, a, b); }
+static SOFTFP void w_glUniform3f(GLint l, GLfloat a, GLfloat b, GLfloat c) { if ((l = vloc(l)) != -1) glUniform3f(l, a, b, c); }
+static SOFTFP void w_glUniform4f(GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { if ((l = vloc(l)) != -1) glUniform4f(l, a, b, c, d); }
 static SOFTFP void w_glVertexAttrib4f(GLuint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { glVertexAttrib4f(i, a, b, c, d); }
 
 /* ------------------------------------------------------------------ */
@@ -193,15 +194,73 @@ static void w_glBindAttribLocation(GLuint prog, GLuint index, const GLchar *name
     b->idx[i] = index;
 }
 
+/* Uniform locations. vitaGL returns -(address of its uniform record) as
+ * the location (about 0x0E2xxxxx here), and Unity 4.7 sizes a per-program
+ * table as (largest location + 1) * 16 bytes (libunity FUN_00390f9c,
+ * label "Shader"): a 3.7 GB memalign. Unity gets small per-program
+ * indices instead, and every glUniform* call maps them back through the
+ * table of the program in use. -1 stays -1, and calls with -1 (or an
+ * unknown index) are dropped, as GL says; vitaGL would dereference it. */
+typedef struct { int n, cap; GLint *vgl; } uni_map;
+static uni_map s_uni[MAX_PROGS];
+static GLuint s_cur_prog;
+
+static void uni_reset(GLuint prog)
+{
+    if (prog < MAX_PROGS) s_uni[prog].n = 0;
+}
+
+static GLint w_glGetUniformLocation(GLuint prog, const GLchar *name)
+{
+    GLint v = glGetUniformLocation(prog, name);
+    uni_map *m;
+    int i;
+    if (v == -1 || !prog || prog >= MAX_PROGS) return -1;
+    m = &s_uni[prog];
+    for (i = 0; i < m->n; i++)
+        if (m->vgl[i] == v) return i;
+    if (m->n == m->cap) {
+        int cap = m->cap ? m->cap * 2 : 16;
+        GLint *nv = realloc(m->vgl, (size_t)cap * sizeof(GLint));
+        if (!nv) return -1;
+        m->vgl = nv;
+        m->cap = cap;
+    }
+    m->vgl[m->n] = v;
+    return m->n++;
+}
+
+static GLint vloc(GLint l)
+{
+    if (l < 0 || s_cur_prog >= MAX_PROGS || l >= s_uni[s_cur_prog].n) return -1;
+    return s_uni[s_cur_prog].vgl[l];
+}
+
+static void w_glUseProgram(GLuint prog) { s_cur_prog = prog; glUseProgram(prog); }
+
+#define UNI_V(fn, T) \
+    static void w_##fn(GLint l, GLsizei c, const T *v) { if ((l = vloc(l)) != -1) fn(l, c, v); }
+#define UNI_M(fn) \
+    static void w_##fn(GLint l, GLsizei c, GLboolean t, const GLfloat *v) { if ((l = vloc(l)) != -1) fn(l, c, t, v); }
+UNI_V(glUniform1fv, GLfloat) UNI_V(glUniform2fv, GLfloat) UNI_V(glUniform3fv, GLfloat) UNI_V(glUniform4fv, GLfloat)
+UNI_V(glUniform1iv, GLint)   UNI_V(glUniform2iv, GLint)   UNI_V(glUniform3iv, GLint)   UNI_V(glUniform4iv, GLint)
+UNI_M(glUniformMatrix2fv) UNI_M(glUniformMatrix3fv) UNI_M(glUniformMatrix4fv)
+static void w_glUniform1i(GLint l, GLint a) { if ((l = vloc(l)) != -1) glUniform1i(l, a); }
+static void w_glUniform2i(GLint l, GLint a, GLint b) { if ((l = vloc(l)) != -1) glUniform2i(l, a, b); }
+static void w_glUniform3i(GLint l, GLint a, GLint b, GLint c) { if ((l = vloc(l)) != -1) glUniform3i(l, a, b, c); }
+static void w_glUniform4i(GLint l, GLint a, GLint b, GLint c, GLint d) { if ((l = vloc(l)) != -1) glUniform4i(l, a, b, c, d); }
+
 static void w_glDeleteProgram(GLuint prog)
 {
     if (prog && prog < MAX_PROGS && s_binds[prog]) s_binds[prog]->n = 0;
+    uni_reset(prog);
     glDeleteProgram(prog);
 }
 
 static void w_glLinkProgram(GLuint prog)
 {
     GLint ok = 0;
+    uni_reset(prog);   /* a (re)link makes new vitaGL uniform records */
     if (prog < MAX_PROGS && s_binds[prog])
         for (int i = 0; i < s_binds[prog]->n; i++)
             glBindAttribLocation(prog, s_binds[prog]->idx[i], s_binds[prog]->name[i]);
@@ -494,6 +553,11 @@ const so_default_dynlib ecd_gles_dynlib[] = {
     W(glGetString), W(glGetIntegerv), W(glShaderSource), W(glCompileShader),
     W(glLinkProgram), W(glCompressedTexImage2D), W(glCompressedTexSubImage2D),
     W(glBindAttribLocation), W(glDeleteProgram),
+    W(glGetUniformLocation), W(glUseProgram),
+    W(glUniform1fv), W(glUniform2fv), W(glUniform3fv), W(glUniform4fv),
+    W(glUniform1iv), W(glUniform2iv), W(glUniform3iv), W(glUniform4iv),
+    W(glUniformMatrix2fv), W(glUniformMatrix3fv), W(glUniformMatrix4fv),
+    W(glUniform1i), W(glUniform2i), W(glUniform3i), W(glUniform4i),
 
     /* GL, integer-only: straight to vitaGL */
     D(glActiveTexture), D(glAttachShader), D(glBindBuffer),
@@ -510,15 +574,12 @@ const so_default_dynlib ecd_gles_dynlib[] = {
     D(glGenTextures), D(glGenerateMipmap), D(glGetActiveAttrib), D(glGetActiveUniform),
     D(glGetAttribLocation), D(glGetError), D(glGetFramebufferAttachmentParameteriv),
     D(glGetProgramInfoLog), D(glGetProgramiv), D(glGetShaderInfoLog), D(glGetShaderiv),
-    D(glGetUniformLocation), D(glGetVertexAttribPointerv), D(glGetVertexAttribiv),
+    D(glGetVertexAttribPointerv), D(glGetVertexAttribiv),
     D(glPixelStorei), D(glReadPixels), D(glRenderbufferStorage), D(glScissor),
     D(glStencilFunc), D(glStencilFuncSeparate), D(glStencilMask), D(glStencilOp),
     D(glStencilOpSeparate), D(glTexImage2D), D(glTexParameteri), D(glTexSubImage2D),
-    D(glUniform1fv), D(glUniform1i), D(glUniform1iv), D(glUniform2fv), D(glUniform2iv),
-    D(glUniform3fv), D(glUniform3iv), D(glUniform4fv), D(glUniform4iv),
-    D(glUniformMatrix3fv), D(glUniformMatrix4fv), D(glUseProgram),
     D(glVertexAttribPointer), D(glViewport), D(glIsEnabled), D(glGetBooleanv),
-    D(glGetFloatv), D(glUniformMatrix2fv), D(glUniform2i), D(glUniform3i), D(glUniform4i),
+    D(glGetFloatv), 
     D(glGetShaderSource), D(glIsTexture), D(glHint),
 };
 const int ecd_gles_dynlib_size = (int)sizeof(ecd_gles_dynlib);
