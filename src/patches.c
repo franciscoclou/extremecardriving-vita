@@ -32,6 +32,22 @@ static int hook_checked(const so_module *mod, uint32_t addr, uint32_t preimage,
     return 0;
 }
 
+/* Replace the word at `addr` if it is still `preimage`. */
+static int write_checked(const so_module *mod, uint32_t addr, uint32_t preimage, uint32_t insn,
+                         const char *what)
+{
+    volatile uint32_t *p = (volatile uint32_t *)(mod->load_addr + addr);
+    if (*p != preimage) {
+        LOGE("patch %s: %s+%#x is %08x, expected %08x; not applied",
+             what, mod->soname, (unsigned)addr, (unsigned)*p, (unsigned)preimage);
+        return -1;
+    }
+    *p = insn;
+    return 0;
+}
+
+#define ARM_NOP 0xe1a00000u   /* mov r0, r0 */
+
 int ecd_patch_libmono(const so_module *mono)
 {
     int failed = 0;
@@ -42,6 +58,20 @@ int ecd_patch_libmono(const so_module *mono)
      * jump to kuKernelFlushCaches through bs_mono_flush_icache. */
     failed += hook_checked(mono, 0x113104, 0xe92d0890,
                            (void *)&bs_mono_flush_icache, "mono_arch_flush_icache") < 0;
+
+    /* libmono+0x3b22e0 (.data) is Boehm's GC_free_space_divisor, 3, read
+     * by min_bytes_allocd (0x2bcb30): a collection starts once about
+     * (roots + live heap) / divisor bytes were allocated since the last.
+     * While driving that was ~1 MB, a 28 ms stop every ~10 s, the cost
+     * mostly scanning libunity's 1.7 MB of .data/.bss. With 1 the pauses
+     * are as long but about three times rarer, for a few MB more heap.
+     * GC_time_limit (50) follows it at 0x3b22e4. */
+    if (*(volatile uint32_t *)(mono->load_addr + 0x3b22e4) != 50) {
+        LOGE("patch GC_free_space_divisor: GC_time_limit not where expected");
+        failed++;
+    } else {
+        failed += write_checked(mono, 0x3b22e0, 3, 1, "GC_free_space_divisor") < 0;
+    }
 
     so_flush_caches(mono);
     return failed ? -1 : 0;
@@ -98,21 +128,6 @@ static int has_objects_to_integrate(uint8_t *pm)
 
 uint32_t ecd_unity_integrate_polls(void) { return s_integrate_calls; }
 
-/* Replace the instruction at `addr` if it is still `preimage`. */
-static int write_checked(const so_module *mod, uint32_t addr, uint32_t preimage, uint32_t insn,
-                         const char *what)
-{
-    volatile uint32_t *p = (volatile uint32_t *)(mod->load_addr + addr);
-    if (*p != preimage) {
-        LOGE("patch %s: %s+%#x is %08x, expected %08x; not applied",
-             what, mod->soname, (unsigned)addr, (unsigned)*p, (unsigned)preimage);
-        return -1;
-    }
-    *p = insn;
-    return 0;
-}
-
-#define ARM_NOP 0xe1a00000u   /* mov r0, r0 */
 
 int ecd_patch_libunity(const so_module *unity)
 {
