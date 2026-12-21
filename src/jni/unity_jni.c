@@ -749,8 +749,24 @@ static void CallNonvirtualVoidMethod_(JNIEnv *e, jobject o, jclass c, jmethodID 
 /* NewObject: a fake object of the class; <init> runs if we implement it. */
 static jobject NewObjectA_(JNIEnv *e, jclass c, jmethodID m, const jvalue *a)
 {
-    fobj *o = new_obj(cls_name(c));
+    fobj *o;
     (void)e;
+    /* Strings must be FalsoJNI strings: GetStringUTFChars reads them. */
+    if (!strcmp(cls_name(c), "java/lang/String")) {
+        mslot *s = as_slot(m);
+        if (s && s->nargs >= 1 && !strncmp(s->sig, "([B", 3) && a[0].l) {
+            jsize n = jni->GetArrayLength(&jni, (jarray)a[0].l);
+            jbyte *b = jni->GetByteArrayElements(&jni, (jbyteArray)a[0].l, NULL);
+            char *t = malloc((size_t)n + 1);
+            jstring r;
+            memcpy(t, b, (size_t)n); t[n] = 0;
+            jni->ReleaseByteArrayElements(&jni, (jbyteArray)a[0].l, b, JNI_ABORT);
+            r = jstr(t); free(t);
+            return r;
+        }
+        return jstr("");
+    }
+    o = new_obj(cls_name(c));
     invoke((jobject)o, m, a);
     return (jobject)o;
 }
