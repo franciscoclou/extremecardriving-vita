@@ -174,7 +174,16 @@ int bionic_pthread_detach(pthread_t thread) { return pthread_detach(thread); }
 int bionic_pthread_equal(pthread_t t1, pthread_t t2) { return pthread_equal(t1, t2); }
 pthread_t bionic_pthread_self(void) { return pthread_self(); }
 
+static void run_cleanup_handlers(void);
+
+/* Like bionic's pthread_exit, run the handlers pushed with
+ * __pthread_cleanup_push first. Mono 2.x ends threads with ExitThread ->
+ * pthread_exit, and Boehm removes a thread from its list in such a
+ * handler (GC_thread_exit_proc): without it the next collection scanned
+ * the dead thread's freed stack (data abort in libmono+0x2c9544,
+ * GC_push_all_stack, 2026-12-21). */
 void bionic_pthread_exit(void *retval) {
+    run_cleanup_handlers();
     bs_gc_unregister_thread((int)sceKernelGetThreadId());
     pthread_exit(retval);
 }
@@ -394,6 +403,13 @@ void bionic_pthread_cleanup_pop(bionic_cleanup_t *c, int execute) {
     if (!c) return;
     t_cleanup_top = c->prev;
     if (execute && c->routine) c->routine(c->arg);
+}
+static void run_cleanup_handlers(void) {
+    while (t_cleanup_top) {
+        bionic_cleanup_t *c = t_cleanup_top;
+        t_cleanup_top = c->prev;
+        if (c->routine) c->routine(c->arg);
+    }
 }
 
 int bionic_sem_init(bionic_sem_t *sem, int pshared, unsigned int value) {

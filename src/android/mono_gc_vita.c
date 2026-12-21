@@ -380,10 +380,19 @@ void bs_gc_register_thread(int tid, pthread_t pt) {
     arena_unlock();
 }
 
+/* Threads that exited, newest last: Boehm may still list one (it was
+ * never told the thread finished) and tkill it at the next collection. */
+#define DEAD_THREADS 64
+static struct { int tid; pthread_t pt; } g_dead[DEAD_THREADS];
+static unsigned g_dead_next;
+
 void bs_gc_unregister_thread(int tid) {
     arena_lock();
     for (int i = 0; i < MAX_GC_THREADS; i++) {
         if (g_gc_threads[i].active && g_gc_threads[i].tid == tid) {
+            g_dead[g_dead_next % DEAD_THREADS].tid = tid;
+            g_dead[g_dead_next % DEAD_THREADS].pt  = g_gc_threads[i].pt;
+            g_dead_next++;
             __atomic_store_n(&g_gc_threads[i].active, 0, __ATOMIC_RELEASE);
             if (t_gc_slot == &g_gc_threads[i]) t_gc_slot = NULL;
             break;
@@ -457,6 +466,24 @@ int bs_gc_handle_tkill(int tid, int sig) {
         LOGI("[GC] tkill(tid=0x%x, sig=%d)", (unsigned)tid, sig);
     }
     GcThreadSlot *s = find_slot_by_tid(tid);
+    if (!s && sig == 30 && g_gc_lookup_thread) {
+        /* An exited thread Boehm still lists: its stack is freed, and
+         * GC_push_all_stacks (libmono FUN_002d4ad4) would scan
+         * [stack_ptr +0x14, stack_end +0x1c) of it and fault (2026-12-21,
+         * libmono+0x2c9544). Mark its GC_thread FINISHED (flags +0x18,
+         * bit 0), which that loop skips. */
+        for (unsigned k = 0; k < DEAD_THREADS; k++) {
+            unsigned j = (g_dead_next - 1u - k) % DEAD_THREADS;
+            if (g_dead[j].tid != tid) continue;
+            uint8_t *gt = (uint8_t *)g_gc_lookup_thread(g_dead[j].pt);
+            if (gt) {
+                *(uint16_t *)(gt + 0x18) |= 1u;
+                LOGW("[GC] tkill: tid=0x%x has exited; marked its GC_thread finished",
+                     (unsigned)tid);
+            }
+            break;
+        }
+    }
     if (!s) {
         LOGW("[GC] tkill: unknown tid=0x%x sig=%d -> ESRCH", (unsigned)tid, sig);
         errno = ESRCH;
