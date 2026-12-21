@@ -158,9 +158,11 @@ void bionic_io_remap_path(const char *in, char *out, size_t out_sz) {
     }
     ensure_proc_files();
 
-    /* Redirect Mono OBB/APK Managed DLL lookups directly to extracted Managed directory */
+    /* Mono looks for the framework in <assemblies>/mono/2.0/, but Unity
+     * ships it flat in Managed/: map every Managed lookup there, whether
+     * it comes through the APK path or our unpacked data root. */
     const char *mgd = strstr(in, "assets/bin/Data/Managed");
-    if (mgd && (strstr(in, ".obb/") || strstr(in, ".apk/"))) {
+    if (mgd) {
         const char *rel = mgd + strlen("assets/bin/Data/Managed");
         while (*rel == '/') rel++;
         if (strncmp(rel, "mono/2.0/", 9) == 0) rel += 9;
