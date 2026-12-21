@@ -258,3 +258,48 @@ checks a permission, opens SharedPreferences named after the package
 UnityPlayer methods listed in PLAN.md milestone 3. nativeFile("/")
 stat()s the data root as a directory and returns without a throw. No
 fault anywhere; 0.19 s for the whole sequence.
+
+## First nativeRender on the Vita (2026-12-21, milestone 4)
+
+### Unity overrides Mono's file I/O with an APK-only reader
+
+libunity FUN_003e2ed8 calls `mono_file_map_override` with its own
+callbacks: open 0x3e2dd0 (-> FUN_003ced78, which only searches the APK
+zip through FUN_003cee7c), size 0x3e2ddc, fd 0x3e2e04, close 0x3e2e08,
+map 0x3e2e18, unmap 0x3e2eac. With `nativeFile("/")` (unpacked data, no
+zip) Mono then finds nothing and Unity exits: "mscorlib.dll was not found
+... /assets/bin/Data/Managed/mono/2.0/mscorlib.dll". Mono never calls
+open/stat for it, so path remapping cannot help. Fix (9de928f): the
+import resolves to a logging no-op, Mono keeps its own file I/O through
+bionic_io, whose Managed rule maps `Managed/mono/2.0/x.dll` to
+`Managed/x.dll`.
+
+### glBindAttribLocation before glAttachShader
+
+FUN_00395d20 (attribute-binding loop, call at libunity+0x395e3c) binds
+attribute locations on a program with no shaders attached yet. vitaGL
+dereferences the program's vertex shader there and faults (r0=0,
+far=7). Same as Bladeslinger's Unity 3.5. Fix (be7f864): gles.c records
+the binds per program and applies them in glLinkProgram.
+
+### What Unity does with EGL/GL
+
+- vitaGL init 1.9 s; GL_RENDERER reports "SGX543MP4+".
+- `eglChooseConfig` with every attribute 0; Unity picks config 2 of our
+  4 (RGB888 without alpha, D24S8) and calls
+  `ANativeWindow_setBuffersGeometry(win, 0, 0, 2)`.
+- It probes many `eglGetProcAddress` names that we answer NULL (timer
+  queries, debug markers, glMapBufferRange, program binary) and falls
+  back without complaint.
+- Missing Java seen during player init: PackageManager.GET_META_DATA,
+  PackageItemInfo.metaData, Bundle.getString (defaults used).
+
+### Open: data abort ~2 s after eglMakeCurrent (be7f864)
+
+`pc=0x810cc6a4 lr=0x810d0c21 far=0x10`, r1=r5=0x10, r0=0xfffffff8.
+pc/lr are inside the eboot's `.rodata` (0x810bbac0-0x810f4f14 in that
+build), so either the handler's registers are not what they seem or
+execution jumped into data. libunity frames on the stack inside code:
++0x31fedc (FUN_0031fec8), +0xb82d4 (FUN_000b8264). No shader error and
+no frame were logged before it. Not diagnosed yet; next steps in the
+local PLAN.md.
