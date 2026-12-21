@@ -57,6 +57,7 @@ typedef void *(*gc_lookup_thread_fn)(pthread_t);
 static mono_parse_opts_fn   g_orig_parse_opts  = NULL;
 static mono_jit_init_ver_fn g_orig_jit_init    = NULL;
 static gc_lookup_thread_fn  g_gc_lookup_thread = NULL;
+static void               **g_gc_threads_tbl = NULL;
 static void                *g_gc_ack_sem       = NULL;
 static uint32_t            *g_gc_stop_count    = NULL;
 
@@ -161,6 +162,16 @@ void mono_gc_vita_bind_libmono(const so_module *mod_mono) {
     }
     g_gc_ack_sem = sem;
     g_gc_stop_count = sc;
+
+    /* GC_threads[128] (.bss 0x3d18bc), through GOT slot 0x3adbb0 as in
+     * GC_suspend_all (0x2d4d34). Each GC_thread: +0 next, +4 pthread id,
+     * +8 kernel tid (what tkill gets), +0x14 stack_ptr, +0x18 flags
+     * (bit 0 FINISHED), +0x1c stack_end. */
+    void **tbl = *(void ***)(mod_mono->load_addr + 0x003adbb0u);
+    if ((uintptr_t)tbl == mod_mono->load_addr + 0x003d18bcu)
+        g_gc_threads_tbl = tbl;
+    else
+        LOGE("[MONO-GC] GC_threads GOT slot points to %p, not libmono+0x3d18bc", (void *)tbl);
 
     LOGI("[MONO-GC] Bound libmono: jit_init=%p parse_opts=%p lookup=%p ack_sem=%p stop_count=%p",
          (void *)g_orig_jit_init, (void *)g_orig_parse_opts, (void *)g_gc_lookup_thread,
@@ -380,19 +391,10 @@ void bs_gc_register_thread(int tid, pthread_t pt) {
     arena_unlock();
 }
 
-/* Threads that exited, newest last: Boehm may still list one (it was
- * never told the thread finished) and tkill it at the next collection. */
-#define DEAD_THREADS 64
-static struct { int tid; pthread_t pt; } g_dead[DEAD_THREADS];
-static unsigned g_dead_next;
-
 void bs_gc_unregister_thread(int tid) {
     arena_lock();
     for (int i = 0; i < MAX_GC_THREADS; i++) {
         if (g_gc_threads[i].active && g_gc_threads[i].tid == tid) {
-            g_dead[g_dead_next % DEAD_THREADS].tid = tid;
-            g_dead[g_dead_next % DEAD_THREADS].pt  = g_gc_threads[i].pt;
-            g_dead_next++;
             __atomic_store_n(&g_gc_threads[i].active, 0, __ATOMIC_RELEASE);
             if (t_gc_slot == &g_gc_threads[i]) t_gc_slot = NULL;
             break;
@@ -466,22 +468,31 @@ int bs_gc_handle_tkill(int tid, int sig) {
         LOGI("[GC] tkill(tid=0x%x, sig=%d)", (unsigned)tid, sig);
     }
     GcThreadSlot *s = find_slot_by_tid(tid);
-    if (!s && sig == 30 && g_gc_lookup_thread) {
-        /* An exited thread Boehm still lists: its stack is freed, and
-         * GC_push_all_stacks (libmono FUN_002d4ad4) would scan
-         * [stack_ptr +0x14, stack_end +0x1c) of it and fault (2026-12-21,
-         * libmono+0x2c9544). Mark its GC_thread FINISHED (flags +0x18,
-         * bit 0), which that loop skips. */
-        for (unsigned k = 0; k < DEAD_THREADS; k++) {
-            unsigned j = (g_dead_next - 1u - k) % DEAD_THREADS;
-            if (g_dead[j].tid != tid) continue;
-            uint8_t *gt = (uint8_t *)g_gc_lookup_thread(g_dead[j].pt);
-            if (gt) {
-                *(uint16_t *)(gt + 0x18) |= 1u;
-                LOGW("[GC] tkill: tid=0x%x has exited; marked its GC_thread finished",
-                     (unsigned)tid);
+    int alive = 0;
+    if (!s) {
+        SceKernelThreadInfo ti;
+        memset(&ti, 0, sizeof(ti));
+        ti.size = sizeof(ti);
+        alive = sceKernelGetThreadInfo((SceUID)tid, &ti) >= 0 &&
+                !(ti.status & (SCE_THREAD_DORMANT | SCE_THREAD_STOPPED | SCE_THREAD_KILLED));
+        if (alive)
+            LOGW("[GC] tkill: tid=0x%x is alive but not registered (status %#x)",
+                 (unsigned)tid, (unsigned)ti.status);
+    }
+    if (!s && !alive && sig == 30 && g_gc_threads_tbl) {
+        /* A thread Boehm still lists after it exited: its stack is freed,
+         * and GC_push_all_stacks (libmono FUN_002d4ad4) would scan
+         * [stack_ptr, stack_end) of it and fault (2026-12-21,
+         * libmono+0x2c9544). Mark its GC_thread FINISHED, which that loop
+         * skips. Found by kernel tid in Boehm's own table: these threads
+         * were never in ours. */
+        for (int b = 0; b < 128; b++) {
+            for (uint32_t *gt = (uint32_t *)g_gc_threads_tbl[b]; gt; gt = (uint32_t *)gt[0]) {
+                if ((int)gt[2] != tid) continue;
+                *(uint16_t *)((uint8_t *)gt + 0x18) |= 1u;
+                LOGW("[GC] tkill: tid=0x%x is gone; marked its GC_thread finished "
+                     "(stack %#x..%#x)", (unsigned)tid, (unsigned)gt[5], (unsigned)gt[7]);
             }
-            break;
         }
     }
     if (!s) {
