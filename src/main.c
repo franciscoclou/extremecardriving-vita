@@ -131,6 +131,55 @@ static int start_unity(void)
     return 0;
 }
 
+/* The "UnityMain" thread's life on Android (UnityPlayer$b.run and the
+ * SurfaceHolder callbacks): surfaceCreated -> nativeRecreateGfxState,
+ * surfaceChanged -> nativeResize, onResume -> nativeResume, focus ->
+ * nativeFocusChanged(true), then nativeRender once per frame. Unity's
+ * EGL calls happen inside these (gles.c); the first nativeRender runs the
+ * player init (Mono, assets/bin/Data, first scene). Run on the main
+ * thread, which has the 4 MB stack and is registered with the GC. */
+typedef jboolean (*n_bool_fn)(JNIEnv *, jobject);
+typedef void (*n_void_fn)(JNIEnv *, jobject);
+typedef void (*n_resize_fn)(JNIEnv *, jobject, jint, jint, jint, jint);
+typedef void (*n_focus_fn)(JNIEnv *, jobject, jboolean);
+
+static void run_unity(void)
+{
+    JNIEnv *env = ecd_jni_env();
+    jobject player = ecd_jni_player();
+    n_obj_fn recreate = (n_obj_fn)ecd_jni_native(NULL, "nativeRecreateGfxState");
+    n_resize_fn resize = (n_resize_fn)ecd_jni_native(NULL, "nativeResize");
+    n_void_fn resume = (n_void_fn)ecd_jni_native(NULL, "nativeResume");
+    n_focus_fn focus = (n_focus_fn)ecd_jni_native(NULL, "nativeFocusChanged");
+    n_bool_fn render = (n_bool_fn)ecd_jni_native(NULL, "nativeRender");
+    unsigned frame = 0;
+
+    if (!recreate || !resize || !resume || !focus || !render)
+        fatal("libunity did not register its render natives");
+
+    LOGI("UnityPlayer.nativeRecreateGfxState(surface)");
+    recreate(env, player, ecd_jni_new_object("android/view/Surface"));
+    LOGI("UnityPlayer.nativeResize(960, 544, 960, 544)");
+    resize(env, player, 960, 544, 960, 544);
+    LOGI("UnityPlayer.nativeResume()");
+    resume(env, player);
+    LOGI("UnityPlayer.nativeFocusChanged(true)");
+    focus(env, player, JNI_TRUE);
+    log_free_memory("before the first nativeRender");
+
+    for (;;) {
+        uint64_t t0 = sceKernelGetProcessTimeWide();
+        jboolean r;
+        if (frame < 5) LOGI("nativeRender #%u", frame);
+        r = render(env, player);
+        if (frame < 5 || (frame < 600 && frame % 60 == 0))
+            LOGI("nativeRender #%u -> %d in %u ms", frame, r,
+                 (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
+        if (frame == 0) log_free_memory("after the first nativeRender");
+        frame++;
+    }
+}
+
 static int file_exists(const char *path)
 {
     SceIoStat st;
@@ -257,7 +306,7 @@ int main(void)
         so_relocate(&s_mods[i]);
         /* libmono resolves against our table only (it needs nothing from
          * the other two); the others also see what earlier libs export. */
-        unresolved += so_resolve(&s_mods[i], ecd_dynlib, ecd_dynlib_size, i == 0);
+        unresolved += dynlib_resolve_module(&s_mods[i], i == 0);
         if (i == 0) {
             if (ecd_patch_libmono(&s_mods[0]) < 0)
                 fatal("libmono.so does not match version 4.17.6.\n\n"
@@ -300,15 +349,11 @@ int main(void)
     }
 #endif
 
-    {
-        int rc = start_unity();
-        log_free_memory("after the Unity JNI start-up");
+    if (start_unity() != 0) {
         ecd_log_flush();
-        ecd_vita_show_error(rc == 0
-            ? "Milestone 3: libunity's JNI start-up ran (JNI_OnLoad, initJni, nativeFile, "
-              "nativeInitWWW, nativeSetDefaultDisplay). The Java calls it made are in debug.log.\n\n"
-              "Rendering is not started yet."
-            : "Milestone 3: the Unity JNI start-up failed. See debug.log.");
+        fatal("The Unity JNI start-up failed. See debug.log.");
     }
+    log_free_memory("after the Unity JNI start-up");
+    run_unity();    /* does not return */
     return 0;
 }

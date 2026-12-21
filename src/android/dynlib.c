@@ -6,6 +6,7 @@
  */
 #include "platform/platform.h"
 #include "android/dynlib.h"
+#include "android/gles.h"
 #include "android/bionic_errno.h"
 #include "android/bionic_io.h"
 #include "android/bionic_pthread.h"
@@ -517,15 +518,37 @@ const so_default_dynlib ecd_dynlib[] = {
 
 const int ecd_dynlib_size = (int)sizeof(ecd_dynlib);
 
+/* The full table: libc layer + EGL/GL (gles.c) + Android NDK (ndk.c). */
+static so_default_dynlib *s_all;
+static int s_all_n;
+
+const so_default_dynlib *ecd_dynlib_all(int *size_bytes)
+{
+    if (!s_all) {
+        int a = ecd_dynlib_size / (int)sizeof(so_default_dynlib);
+        int b = ecd_gles_dynlib_size / (int)sizeof(so_default_dynlib);
+        int c = ecd_ndk_dynlib_size / (int)sizeof(so_default_dynlib);
+        s_all = malloc((size_t)(a + b + c) * sizeof(so_default_dynlib));
+        memcpy(s_all, ecd_dynlib, (size_t)a * sizeof(so_default_dynlib));
+        memcpy(s_all + a, ecd_gles_dynlib, (size_t)b * sizeof(so_default_dynlib));
+        memcpy(s_all + a + b, ecd_ndk_dynlib, (size_t)c * sizeof(so_default_dynlib));
+        s_all_n = a + b + c;
+    }
+    if (size_bytes) *size_bytes = s_all_n * (int)sizeof(so_default_dynlib);
+    return s_all;
+}
+
 int dynlib_resolve_module(const so_module *mod, int default_only) {
-    return so_resolve(mod, ecd_dynlib, (int)sizeof(ecd_dynlib), default_only);
+    int size;
+    const so_default_dynlib *t = ecd_dynlib_all(&size);
+    return so_resolve(mod, t, size, default_only);
 }
 
 uintptr_t dynlib_lookup(const char *symbol) {
     if (!symbol) return 0;
-    size_t n = sizeof(ecd_dynlib) / sizeof(ecd_dynlib[0]);
-    for (size_t i = 0; i < n; i++) {
-        if (strcmp(ecd_dynlib[i].symbol, symbol) == 0) return ecd_dynlib[i].func;
+    const so_default_dynlib *t = ecd_dynlib_all(NULL);
+    for (int i = 0; i < s_all_n; i++) {
+        if (strcmp(t[i].symbol, symbol) == 0) return t[i].func;
     }
     return 0;
 }

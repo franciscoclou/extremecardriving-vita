@@ -7,7 +7,7 @@
 
 An import counts as provided when an earlier library in the load order
 (libmono, libmain, libunity) exports it, or when its name appears as a
-string literal ("name" or F(name)) in a .c file under src/android/.
+string literal ("name") or table macro (F/D/W/E/N(name)) in a .c file under src/android/.
 Reads apk/lib/armeabi-v7a with pyelftools-free parsing (readelf would do,
 but this keeps it to the standard library).
 """
@@ -53,7 +53,7 @@ def provided_by_us():
             if f.endswith(".c"):
                 text = open(os.path.join(root, f), encoding="utf-8", errors="replace").read()
                 names.update(re.findall(r'"([A-Za-z_][A-Za-z0-9_]*)"', text))
-                names.update(re.findall(r'\bF\(([A-Za-z_][A-Za-z0-9_]*)\)', text))
+                names.update(re.findall(r'\b(?:F|D|W|E|N)\(([A-Za-z_][A-Za-z0-9_]*)\)', text))
     return names
 
 

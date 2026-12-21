@@ -1,0 +1,494 @@
+/* EGL + OpenGL ES 2 for libunity, on vitaGL (milestone 4).
+ *
+ * libunity 4.7 (a NativeActivity build) drives EGL itself: eglGetDisplay,
+ * eglChooseConfig, eglCreateWindowSurface on the ANativeWindow it got from
+ * the Surface, eglCreateContext(GLES2), eglMakeCurrent, eglSwapBuffers.
+ * vitaGL has one display-sized framebuffer and no EGL, so EGL here is
+ * bookkeeping around ecd_gl_init() and vglSwapBuffers.
+ *
+ * GL: integer-only entry points go straight to vitaGL. The libraries are
+ * softfp and we are hardfp, so every entry point that takes or returns a
+ * float has a SOFTFP wrapper; never hand out a vitaGL pointer for one
+ * (eglGetProcAddress only answers from this table for that reason).
+ * A few more are wrapped to log what Unity asks for (strings, shader
+ * failures, compressed texture formats) or to adapt Unity's GLSL to
+ * SceShaccCg (from the Bladeslinger port's egl_shim.c).
+ */
+#include "android/gles.h"
+#include "platform/log.h"
+#include "platform/platform.h"
+
+#include <psp2/kernel/processmgr.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vitaGL.h>
+
+#define SOFTFP __attribute__((pcs("aapcs")))
+
+/* ------------------------------------------------------------------ */
+/* float entry points */
+
+static SOFTFP void w_glClearColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) { glClearColor(r, g, b, a); }
+static SOFTFP void w_glClearDepthf(GLclampf d) { glClearDepthf(d); }
+static SOFTFP void w_glPolygonOffset(GLfloat f, GLfloat u) { glPolygonOffset(f, u); }
+/* Not imported, but reachable through eglGetProcAddress. */
+static SOFTFP void w_glDepthRangef(GLclampf n, GLclampf f) { glDepthRangef(n, f); }
+static SOFTFP void w_glLineWidth(GLfloat w) { glLineWidth(w); }
+static SOFTFP void w_glBlendColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) { (void)r; (void)g; (void)b; (void)a; }
+static SOFTFP void w_glTexParameterf(GLenum t, GLenum p, GLfloat v) { glTexParameterf(t, p, v); }
+static SOFTFP void w_glUniform1f(GLint l, GLfloat a) { glUniform1f(l, a); }
+static SOFTFP void w_glUniform2f(GLint l, GLfloat a, GLfloat b) { glUniform2f(l, a, b); }
+static SOFTFP void w_glUniform3f(GLint l, GLfloat a, GLfloat b, GLfloat c) { glUniform3f(l, a, b, c); }
+static SOFTFP void w_glUniform4f(GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { glUniform4f(l, a, b, c, d); }
+static SOFTFP void w_glVertexAttrib4f(GLuint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { glVertexAttrib4f(i, a, b, c, d); }
+
+/* ------------------------------------------------------------------ */
+/* logged / adapted entry points */
+
+/* What Unity sees. GL_EXTENSIONS is ours, not vitaGL's: Unity calls
+ * eglGetProcAddress for what an extension promises and may call the
+ * result unchecked, so only list what this file can back. The texture
+ * formats are those vitaGL uploads natively (ETC1 is decoded by vitaGL). */
+static const char k_extensions[] =
+    "GL_OES_compressed_ETC1_RGB8_texture "
+    "GL_EXT_texture_compression_dxt1 "
+    "GL_EXT_texture_compression_s3tc "
+    "GL_IMG_texture_compression_pvrtc "
+    "GL_OES_depth24 "
+    "GL_OES_packed_depth_stencil "
+    "GL_OES_rgb8_rgba8 "
+    "GL_OES_texture_npot "
+    "GL_OES_element_index_uint";
+
+static const GLubyte *w_glGetString(GLenum name)
+{
+    if (name == GL_EXTENSIONS) return (const GLubyte *)k_extensions;
+    return glGetString(name);
+}
+
+static void w_glGetIntegerv(GLenum pname, GLint *v)
+{
+    if (!v) return;
+    switch (pname) {
+    case GL_NUM_COMPRESSED_TEXTURE_FORMATS: *v = 7; return;
+    case GL_COMPRESSED_TEXTURE_FORMATS:
+        v[0] = GL_ETC1_RGB8_OES;
+        v[1] = GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+        v[2] = GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
+        v[3] = GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+        v[4] = GL_COMPRESSED_RGB_PVRTC_4BPPV1_IMG;
+        v[5] = GL_COMPRESSED_RGBA_PVRTC_4BPPV1_IMG;
+        v[6] = GL_COMPRESSED_RGBA_PVRTC_2BPPV1_IMG;
+        return;
+    default:
+        glGetIntegerv(pname, v);
+    }
+}
+
+static int is_ident(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Unity's GLSL ES 1.00 vs SceShaccCg (Bladeslinger's findings, Unity 3.5;
+ * re-check against 4.7's shaders): #extension lines are rejected, and a
+ * few Cg keywords appear as identifiers in Unity-generated code. */
+static char *adapt_glsl(const char *src, size_t len)
+{
+    static const struct { const char *kw; const char *rep; } k_kw[] = {
+        { "texture", "ecd_tex" }, { "sample", "ecd_smp" },
+        { "output", "ecd_out" },  { "input", "ecd_in_" },
+    };
+    char *s = malloc(len + 1), *p;
+    if (!s) return NULL;
+    memcpy(s, src, len);
+    s[len] = 0;
+    for (p = s; (p = strstr(p, "#extension")) != NULL;) {
+        while (*p && *p != '\n') *p++ = ' ';
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (i && (is_ident(s[i - 1]) || s[i - 1] == '.')) continue;
+        for (size_t k = 0; k < sizeof(k_kw) / sizeof(k_kw[0]); k++) {
+            size_t kl = strlen(k_kw[k].kw);
+            if (i + kl <= len && !memcmp(s + i, k_kw[k].kw, kl) && (i + kl == len || !is_ident(s[i + kl]))) {
+                memcpy(s + i, k_kw[k].rep, kl);   /* same length */
+                i += kl - 1;
+                break;
+            }
+        }
+    }
+    return s;
+}
+
+static void w_glShaderSource(GLuint sh, GLsizei count, const GLchar *const *str, const GLint *len)
+{
+    size_t total = 0, off = 0;
+    char *joined, *clean;
+    for (GLsizei i = 0; i < count; i++)
+        if (str[i]) total += (len && len[i] >= 0) ? (size_t)len[i] : strlen(str[i]);
+    joined = malloc(total + 1);
+    if (!joined) { glShaderSource(sh, count, str, len); return; }
+    for (GLsizei i = 0; i < count; i++) {
+        size_t l;
+        if (!str[i]) continue;
+        l = (len && len[i] >= 0) ? (size_t)len[i] : strlen(str[i]);
+        memcpy(joined + off, str[i], l);
+        off += l;
+    }
+    joined[off] = 0;
+    clean = adapt_glsl(joined, off);
+    {
+        const GLchar *one = clean ? clean : joined;
+        glShaderSource(sh, 1, &one, NULL);
+    }
+    free(clean);
+    free(joined);
+}
+
+static unsigned s_shaders_ok, s_shaders_bad, s_programs_ok, s_programs_bad;
+
+static void w_glCompileShader(GLuint sh)
+{
+    GLint ok = 0;
+    glCompileShader(sh);
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (ok) {
+        s_shaders_ok++;
+        return;
+    }
+    if (++s_shaders_bad <= 20) {
+        char log[512] = "";
+        glGetShaderInfoLog(sh, sizeof(log) - 1, NULL, log);
+        LOGW("GL: shader %u failed to compile (%u so far): %s", sh, s_shaders_bad, log);
+    }
+}
+
+static void w_glLinkProgram(GLuint prog)
+{
+    GLint ok = 0;
+    glLinkProgram(prog);
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (ok) {
+        s_programs_ok++;
+        return;
+    }
+    if (++s_programs_bad <= 20) {
+        char log[512] = "";
+        glGetProgramInfoLog(prog, sizeof(log) - 1, NULL, log);
+        LOGW("GL: program %u failed to link (%u so far): %s", prog, s_programs_bad, log);
+    }
+}
+
+/* Log each compressed format the first time Unity uploads it. */
+static void note_format(GLenum fmt, GLsizei w, GLsizei h)
+{
+    static GLenum seen[16];
+    static int n;
+    for (int i = 0; i < n; i++)
+        if (seen[i] == fmt) return;
+    if (n < 16) seen[n++] = fmt;
+    LOGI("GL: first compressed texture in format 0x%04x (%dx%d)", fmt, w, h);
+}
+
+static void w_glCompressedTexImage2D(GLenum target, GLint level, GLenum fmt, GLsizei w, GLsizei h,
+                                     GLint border, GLsizei size, const void *data)
+{
+    note_format(fmt, w, h);
+    glCompressedTexImage2D(target, level, fmt, w, h, border, size, data);
+}
+
+static void w_glCompressedTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w,
+                                        GLsizei h, GLenum fmt, GLsizei size, const void *data)
+{
+    static int warned;
+    (void)target; (void)level; (void)x; (void)y; (void)size; (void)data;
+    if (!warned++) LOGW("GL: glCompressedTexSubImage2D (0x%04x %dx%d) is not supported by vitaGL; ignored", fmt, w, h);
+}
+
+/* ------------------------------------------------------------------ */
+/* EGL */
+
+/* vitaGL.h defines the EGL types (as macros) and some constants. */
+
+#ifndef EGL_SUCCESS
+#define EGL_SUCCESS 0x3000
+#endif
+#ifndef EGL_BUFFER_SIZE
+#define EGL_BUFFER_SIZE 0x3020
+#endif
+#ifndef EGL_ALPHA_SIZE
+#define EGL_ALPHA_SIZE 0x3021
+#endif
+#ifndef EGL_BLUE_SIZE
+#define EGL_BLUE_SIZE 0x3022
+#endif
+#ifndef EGL_GREEN_SIZE
+#define EGL_GREEN_SIZE 0x3023
+#endif
+#ifndef EGL_RED_SIZE
+#define EGL_RED_SIZE 0x3024
+#endif
+#ifndef EGL_DEPTH_SIZE
+#define EGL_DEPTH_SIZE 0x3025
+#endif
+#ifndef EGL_STENCIL_SIZE
+#define EGL_STENCIL_SIZE 0x3026
+#endif
+#ifndef EGL_CONFIG_CAVEAT
+#define EGL_CONFIG_CAVEAT 0x3027
+#endif
+#ifndef EGL_CONFIG_ID
+#define EGL_CONFIG_ID 0x3028
+#endif
+#ifndef EGL_LEVEL
+#define EGL_LEVEL 0x3029
+#endif
+#ifndef EGL_NATIVE_RENDERABLE
+#define EGL_NATIVE_RENDERABLE 0x302D
+#endif
+#ifndef EGL_NATIVE_VISUAL_ID
+#define EGL_NATIVE_VISUAL_ID 0x302E
+#endif
+#ifndef EGL_NATIVE_VISUAL_TYPE
+#define EGL_NATIVE_VISUAL_TYPE 0x302F
+#endif
+#ifndef EGL_SAMPLES
+#define EGL_SAMPLES 0x3031
+#endif
+#ifndef EGL_SAMPLE_BUFFERS
+#define EGL_SAMPLE_BUFFERS 0x3032
+#endif
+#ifndef EGL_SURFACE_TYPE
+#define EGL_SURFACE_TYPE 0x3033
+#endif
+#ifndef EGL_NONE
+#define EGL_NONE 0x3038
+#endif
+#ifndef EGL_COLOR_BUFFER_TYPE
+#define EGL_COLOR_BUFFER_TYPE 0x303F
+#endif
+#ifndef EGL_RENDERABLE_TYPE
+#define EGL_RENDERABLE_TYPE 0x3040
+#endif
+#ifndef EGL_CONFORMANT
+#define EGL_CONFORMANT 0x3042
+#endif
+#ifndef EGL_CONTEXT_CLIENT_VERSION
+#define EGL_CONTEXT_CLIENT_VERSION 0x3098
+#endif
+#ifndef EGL_RGB_BUFFER
+#define EGL_RGB_BUFFER 0x308E
+#endif
+#ifndef EGL_WINDOW_BIT
+#define EGL_WINDOW_BIT 0x0004
+#endif
+#ifndef EGL_OPENGL_ES2_BIT
+#define EGL_OPENGL_ES2_BIT 0x0004
+#endif
+#ifndef EGL_DONT_CARE
+#define EGL_DONT_CARE ((EGLint)-1)
+#endif
+
+#define DPY  ((EGLDisplay)0xEC0D15)
+#define SURF ((EGLSurface)0xEC05F0)
+#define CTX  ((EGLContext)0xEC0C70)
+
+typedef struct { EGLint id, r, g, b, a, depth, stencil; } cfg;
+/* vitaGL renders RGBA8888 with depth+stencil; the first is the real one. */
+static const cfg k_cfgs[] = {
+    { 1, 8, 8, 8, 8, 24, 8 },
+    { 2, 8, 8, 8, 0, 24, 8 },
+    { 3, 5, 6, 5, 0, 24, 8 },
+    { 4, 5, 6, 5, 0, 16, 0 },
+};
+#define NCFG (int)(sizeof(k_cfgs) / sizeof(k_cfgs[0]))
+
+static EGLDisplay e_eglGetDisplay(void *native) { (void)native; return DPY; }
+
+static EGLBoolean e_eglInitialize(EGLDisplay d, EGLint *major, EGLint *minor)
+{
+    (void)d;
+    ecd_gl_init();
+    if (major) *major = 1;
+    if (minor) *minor = 4;
+    LOGI("EGL: eglInitialize; GL_VENDOR \"%s\", GL_RENDERER \"%s\", GL_VERSION \"%s\"",
+         glGetString(GL_VENDOR), glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    return 1;
+}
+
+static EGLBoolean e_eglTerminate(EGLDisplay d) { (void)d; return 1; }
+static EGLint e_eglGetError(void) { return EGL_SUCCESS; }
+
+static EGLBoolean e_eglChooseConfig(EGLDisplay d, const EGLint *attr, EGLConfig *out, EGLint size, EGLint *num)
+{
+    EGLint want[6] = { 0, 0, 0, 0, 0, 0 }, samples = 0;
+    int n = 0;
+    (void)d;
+    for (; attr && attr[0] != EGL_NONE; attr += 2) {
+        EGLint v = attr[1] == EGL_DONT_CARE ? 0 : attr[1];
+        switch (attr[0]) {
+        case EGL_RED_SIZE:     want[0] = v; break;
+        case EGL_GREEN_SIZE:   want[1] = v; break;
+        case EGL_BLUE_SIZE:    want[2] = v; break;
+        case EGL_ALPHA_SIZE:   want[3] = v; break;
+        case EGL_DEPTH_SIZE:   want[4] = v; break;
+        case EGL_STENCIL_SIZE: want[5] = v; break;
+        case EGL_SAMPLES:      samples = v; break;
+        case EGL_SAMPLE_BUFFERS: if (v > 0) samples = 1; break;
+        default: break;
+        }
+    }
+    for (int i = 0; i < NCFG; i++) {
+        const cfg *c = &k_cfgs[i];
+        if (samples > 0) break;     /* no multisampled configs */
+        if (c->r < want[0] || c->g < want[1] || c->b < want[2] || c->a < want[3] ||
+            c->depth < want[4] || c->stencil < want[5])
+            continue;
+        if (out && n < size) out[n] = (EGLConfig)c;
+        n++;
+    }
+    if (out && n > size) n = size;
+    if (num) *num = n;
+    LOGI("EGL: eglChooseConfig(R%d G%d B%d A%d D%d S%d, %d samples) -> %d configs",
+         want[0], want[1], want[2], want[3], want[4], want[5], samples, n);
+    return 1;
+}
+
+static EGLBoolean e_eglGetConfigAttrib(EGLDisplay d, EGLConfig cf, EGLint a, EGLint *v)
+{
+    const cfg *c = (const cfg *)cf;
+    (void)d;
+    if (!c || !v) return 0;
+    switch (a) {
+    case EGL_BUFFER_SIZE:   *v = c->r + c->g + c->b + c->a; break;
+    case EGL_RED_SIZE:      *v = c->r; break;
+    case EGL_GREEN_SIZE:    *v = c->g; break;
+    case EGL_BLUE_SIZE:     *v = c->b; break;
+    case EGL_ALPHA_SIZE:    *v = c->a; break;
+    case EGL_DEPTH_SIZE:    *v = c->depth; break;
+    case EGL_STENCIL_SIZE:  *v = c->stencil; break;
+    case EGL_CONFIG_ID:     *v = c->id; break;
+    case EGL_CONFIG_CAVEAT: *v = EGL_NONE; break;
+    case EGL_SURFACE_TYPE:  *v = EGL_WINDOW_BIT; break;
+    case EGL_COLOR_BUFFER_TYPE: *v = EGL_RGB_BUFFER; break;
+    case EGL_RENDERABLE_TYPE:
+    case EGL_CONFORMANT:    *v = EGL_OPENGL_ES2_BIT; break;
+    /* ANativeWindow format: WINDOW_FORMAT_RGBA_8888 / RGB_565 */
+    case EGL_NATIVE_VISUAL_ID: *v = c->a ? 1 : (c->r == 5 ? 4 : 2); break;
+    default:                *v = 0; break;
+    }
+    return 1;
+}
+
+static EGLSurface e_eglCreateWindowSurface(EGLDisplay d, EGLConfig c, void *win, const EGLint *attrs)
+{
+    (void)d; (void)attrs;
+    LOGI("EGL: eglCreateWindowSurface(config %d, window %p)", c ? ((const cfg *)c)->id : -1, win);
+    return SURF;
+}
+
+static EGLBoolean e_eglDestroySurface(EGLDisplay d, EGLSurface s) { (void)d; (void)s; return 1; }
+
+static EGLContext e_eglCreateContext(EGLDisplay d, EGLConfig c, EGLContext share, const EGLint *attrs)
+{
+    int version = 1;
+    (void)d; (void)share;
+    for (; attrs && attrs[0] != EGL_NONE; attrs += 2)
+        if (attrs[0] == EGL_CONTEXT_CLIENT_VERSION) version = attrs[1];
+    LOGI("EGL: eglCreateContext(config %d, GLES %d)", c ? ((const cfg *)c)->id : -1, version);
+    return CTX;
+}
+
+static EGLBoolean e_eglDestroyContext(EGLDisplay d, EGLContext c) { (void)d; (void)c; return 1; }
+
+static EGLBoolean e_eglMakeCurrent(EGLDisplay d, EGLSurface dr, EGLSurface rd, EGLContext c)
+{
+    (void)d; (void)rd;
+    LOGI("EGL: eglMakeCurrent(surface %p, context %p)", dr, c);
+    return 1;
+}
+
+static unsigned s_frames;
+static uint64_t s_window_start;
+static unsigned s_window_frames;
+
+static EGLBoolean e_eglSwapBuffers(EGLDisplay d, EGLSurface s)
+{
+    uint64_t now;
+    (void)d; (void)s;
+    vglSwapBuffers(GL_FALSE);
+    now = sceKernelGetProcessTimeWide();
+    if (s_frames++ == 0) {
+        LOGI("EGL: first eglSwapBuffers");
+        s_window_start = now;
+    }
+    s_window_frames++;
+    if (now - s_window_start >= 5000000) {
+        LOGI("GL: frame %u, %.1f fps; shaders %u ok / %u failed, programs %u ok / %u failed",
+             s_frames, s_window_frames * 1e6 / (double)(now - s_window_start),
+             s_shaders_ok, s_shaders_bad, s_programs_ok, s_programs_bad);
+        s_window_start = now;
+        s_window_frames = 0;
+    }
+    return 1;
+}
+
+static void *e_eglGetProcAddress(const char *name);
+
+/* ------------------------------------------------------------------ */
+
+#define D(n)    { #n, (uintptr_t)&n }
+#define W(n)    { #n, (uintptr_t)&w_##n }
+#define E(n)    { #n, (uintptr_t)&e_##n }
+
+const so_default_dynlib ecd_gles_dynlib[] = {
+    /* EGL */
+    E(eglGetDisplay), E(eglInitialize), E(eglTerminate), E(eglGetError),
+    E(eglChooseConfig), E(eglGetConfigAttrib), E(eglCreateWindowSurface),
+    E(eglDestroySurface), E(eglCreateContext), E(eglDestroyContext),
+    E(eglMakeCurrent), E(eglSwapBuffers), E(eglGetProcAddress),
+
+    /* GL, wrapped */
+    W(glClearColor), W(glClearDepthf), W(glPolygonOffset), W(glDepthRangef),
+    W(glLineWidth), W(glBlendColor), W(glTexParameterf), W(glUniform1f),
+    W(glUniform2f), W(glUniform3f), W(glUniform4f), W(glVertexAttrib4f),
+    W(glGetString), W(glGetIntegerv), W(glShaderSource), W(glCompileShader),
+    W(glLinkProgram), W(glCompressedTexImage2D), W(glCompressedTexSubImage2D),
+
+    /* GL, integer-only: straight to vitaGL */
+    D(glActiveTexture), D(glAttachShader), D(glBindAttribLocation), D(glBindBuffer),
+    D(glBindFramebuffer), D(glBindRenderbuffer), D(glBindTexture),
+    D(glBlendEquationSeparate), D(glBlendFuncSeparate), D(glBlendFunc), D(glBlendEquation),
+    D(glBufferData), D(glBufferSubData), D(glCheckFramebufferStatus), D(glClear),
+    D(glClearStencil), D(glColorMask), D(glCopyTexSubImage2D), D(glCreateProgram),
+    D(glCreateShader), D(glCullFace), D(glDeleteBuffers), D(glDeleteFramebuffers),
+    D(glDeleteProgram), D(glDeleteRenderbuffers), D(glDeleteShader), D(glDeleteTextures),
+    D(glDepthFunc), D(glDepthMask), D(glDisable), D(glDisableVertexAttribArray),
+    D(glDrawArrays), D(glDrawElements), D(glEnable), D(glEnableVertexAttribArray),
+    D(glFinish), D(glFlush), D(glFramebufferRenderbuffer), D(glFramebufferTexture2D),
+    D(glFrontFace), D(glGenBuffers), D(glGenFramebuffers), D(glGenRenderbuffers),
+    D(glGenTextures), D(glGenerateMipmap), D(glGetActiveAttrib), D(glGetActiveUniform),
+    D(glGetAttribLocation), D(glGetError), D(glGetFramebufferAttachmentParameteriv),
+    D(glGetProgramInfoLog), D(glGetProgramiv), D(glGetShaderInfoLog), D(glGetShaderiv),
+    D(glGetUniformLocation), D(glGetVertexAttribPointerv), D(glGetVertexAttribiv),
+    D(glPixelStorei), D(glReadPixels), D(glRenderbufferStorage), D(glScissor),
+    D(glStencilFunc), D(glStencilFuncSeparate), D(glStencilMask), D(glStencilOp),
+    D(glStencilOpSeparate), D(glTexImage2D), D(glTexParameteri), D(glTexSubImage2D),
+    D(glUniform1fv), D(glUniform1i), D(glUniform1iv), D(glUniform2fv), D(glUniform2iv),
+    D(glUniform3fv), D(glUniform3iv), D(glUniform4fv), D(glUniform4iv),
+    D(glUniformMatrix3fv), D(glUniformMatrix4fv), D(glUseProgram),
+    D(glVertexAttribPointer), D(glViewport), D(glIsEnabled), D(glGetBooleanv),
+    D(glGetFloatv), D(glUniformMatrix2fv), D(glUniform2i), D(glUniform3i), D(glUniform4i),
+    D(glGetShaderSource), D(glIsTexture), D(glHint),
+};
+const int ecd_gles_dynlib_size = (int)sizeof(ecd_gles_dynlib);
+
+static void *e_eglGetProcAddress(const char *name)
+{
+    for (size_t i = 0; i < sizeof(ecd_gles_dynlib) / sizeof(ecd_gles_dynlib[0]); i++)
+        if (!strcmp(ecd_gles_dynlib[i].symbol, name)) return (void *)ecd_gles_dynlib[i].func;
+    LOGI("EGL: eglGetProcAddress(\"%s\") -> NULL", name);
+    return NULL;
+}

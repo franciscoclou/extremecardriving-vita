@@ -1,4 +1,10 @@
 #include "platform/platform.h"
+#include "platform/log.h"
+
+#include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <stdint.h>
 
 #include <psp2/common_dialog.h>
 #include <psp2/message_dialog.h>
@@ -7,15 +13,45 @@
 
 static int s_gl_inited;
 
+/* vitaGL's RAM pool (GPU-mapped main memory, beyond the CDRAM it takes
+ * whole). Main memory is shared with the 192 MB newlib heap, Mono's 48 MB
+ * JIT arena and the libraries; ~93 MB is free when EGL starts. */
+#define ECD_GL_RAM_POOL   (32 * 1024 * 1024)
+/* phycont left for later users (sceAvPlayer for videos needs its own). */
+#define ECD_GL_PHYCONT_FREE (8 * 1024 * 1024)
+/* vitaGL's own (utils/mem_utils.h, not installed), as in the Vector port:
+ * passed as the threshold, vitaGL takes no common-dialog memory. */
+#define SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE 0x8C6000
+
+void ecd_gl_init(void)
+{
+    SceKernelFreeMemorySizeInfo info;
+    int ram_threshold = 0x1000000;
+    uint64_t t0;
+
+    if (s_gl_inited) return;
+    t0 = sceKernelGetProcessTimeWide();
+    sceIoMkdir(ECD_DATA_DIR "/shader_cache", 0777);
+    vglSetShaderCachePath(ECD_DATA_DIR "/shader_cache/");
+    vglSetupRuntimeShaderCompiler(SHARK_OPT_UNSAFE, SHARK_ENABLE, SHARK_ENABLE, SHARK_ENABLE);
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    if (sceKernelGetFreeMemorySize(&info) >= 0 && info.size_user - ECD_GL_RAM_POOL > ram_threshold)
+        ram_threshold = info.size_user - ECD_GL_RAM_POOL;
+    vglInitWithCustomThreshold(0x100000, 960, 544, ram_threshold, 0, ECD_GL_PHYCONT_FREE,
+                               SCE_KERNEL_MAX_MAIN_CDIALOG_MEM_SIZE, SCE_GXM_MULTISAMPLE_NONE);
+    vglWaitVblankStart(GL_TRUE);
+    s_gl_inited = 1;
+    LOGI("vitaGL up in %u ms (RAM pool %d MB)", (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000),
+         ECD_GL_RAM_POOL >> 20);
+}
+
 void ecd_vita_show_error(const char *msg)
 {
     SceMsgDialogUserMessageParam user;
     SceMsgDialogParam param;
 
-    if (!s_gl_inited) {
-        vglInitExtended(0, 960, 544, 0x100000, SCE_GXM_MULTISAMPLE_NONE);
-        s_gl_inited = 1;
-    }
+    ecd_gl_init();
     memset(&user, 0, sizeof(user));
     user.buttonType = SCE_MSG_DIALOG_BUTTON_TYPE_OK;
     user.msg = (const SceChar8 *)msg;
