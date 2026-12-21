@@ -98,6 +98,22 @@ static int has_objects_to_integrate(uint8_t *pm)
 
 uint32_t ecd_unity_integrate_polls(void) { return s_integrate_calls; }
 
+/* Replace the instruction at `addr` if it is still `preimage`. */
+static int write_checked(const so_module *mod, uint32_t addr, uint32_t preimage, uint32_t insn,
+                         const char *what)
+{
+    volatile uint32_t *p = (volatile uint32_t *)(mod->load_addr + addr);
+    if (*p != preimage) {
+        LOGE("patch %s: %s+%#x is %08x, expected %08x; not applied",
+             what, mod->soname, (unsigned)addr, (unsigned)*p, (unsigned)preimage);
+        return -1;
+    }
+    *p = insn;
+    return 0;
+}
+
+#define ARM_NOP 0xe1a00000u   /* mov r0, r0 */
+
 int ecd_patch_libunity(const so_module *unity)
 {
     s_pm_lock = (mutex_fn)(unity->load_addr + 0x319a78);
@@ -112,6 +128,14 @@ int ecd_patch_libunity(const so_module *unity)
 #endif
     int failed = hook_checked(unity, 0x2f6424, 0xe92d4070, (void *)&has_objects_to_integrate,
                               "HasObjectsToIntegrate") < 0;
+
+    /* libunity+0x3a4750 and +0x3a4778: the GLES draw (FUN_003a444c)
+     * calls gettimeofday before and after every glDrawElements, only to
+     * add the difference to a draw-time statistic. Ours costs ~1 us, so
+     * ~0.13 ms a frame driving. Both "bl gettimeofday@plt" (r0 and r1
+     * are reloaded right after) become NOPs; the statistic stays 0. */
+    failed += write_checked(unity, 0x3a4750, 0xebf2c11d, ARM_NOP, "draw timing (before)") < 0;
+    failed += write_checked(unity, 0x3a4780, 0xebf2c111, ARM_NOP, "draw timing (after)") < 0;
     so_flush_caches(unity);
     return failed ? -1 : 0;
 }
