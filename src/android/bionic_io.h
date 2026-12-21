@@ -99,4 +99,11 @@ int     bionic_closedir(DIR *dir);
 }
 #endif
 
+/* Logs and resets the read statistics (development builds). */
+void ecd_io_stats(const char *label);
+
+/* Saves (first boot) or drops the OBB start-up read cache. Call once
+ * Unity's start-up reads are done (after nativeInit). */
+void ecd_obb_rcache_save(void);
+
 #endif // ECD_BIONIC_IO_H

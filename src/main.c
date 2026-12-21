@@ -142,6 +142,7 @@ static int start_unity(void)
     LOGI("UnityPlayer.nativeSetDefaultDisplay(0)");
     set_display(env, player, 0);
     LOGI("Unity JNI start-up done");
+    ecd_io_stats("JNI start-up (nativeInit)");
     return 0;
 }
 
@@ -193,9 +194,14 @@ static void run_unity(void)
         }
         if (frame < 5) LOGI("nativeRender #%u", frame);
         r = render(env, player);
-        if (frame < 5 || (frame < 600 && frame % 60 == 0))
+        if (frame < 5 || (frame < 600 && frame % 60 == 0)) {
+            char what[32];
             LOGI("nativeRender #%u -> %d in %u ms", frame, r,
                  (unsigned)((sceKernelGetProcessTimeWide() - t0) / 1000));
+            snprintf(what, sizeof(what), "up to frame %u", frame);
+            ecd_io_stats(what);
+        }
+        if (frame == 2) ecd_obb_rcache_save();   /* start-up's scattered OBB reads are over */
         if (frame == 0) {
             log_free_memory("after the first nativeRender");
             ecd_unity_disable_dynamic_batching(&s_mods[2]);   /* BuildSettings exist now */

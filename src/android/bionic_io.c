@@ -68,7 +68,15 @@ typedef struct {
     int      in_use;
     int      backing;
     int64_t  pos;
+    int64_t  last_end;   /* where this fd's previous read ended, -1 at open */
 } ObbFd;
+
+/* A cache miss on a random read fetches only this much. When Unity opens
+ * the OBB it reads each zip entry's local header (573 small reads, 137 KB,
+ * spread over 123 MB); with 64 KB per miss that was 16 MB from the memory
+ * card and 2.5 s of start-up (measured on the Vita 2026-12-21). Reads that
+ * continue where the fd's last one ended still fetch 64 KB. */
+#define OBB_RANDOM_CHUNK (8u * 1024u)
 
 typedef struct {
     int in_use;
@@ -380,6 +388,147 @@ static void stat_newlib_to_bionic(const struct stat *src, stat_bionic *dst) {
     dst->st_ctim.tv_sec = (uint32_t)src->st_ctime;
 }
 
+/* Start-up read cache for the first OBB (backing #0).
+ *
+ * At start-up Unity reads every zip entry's local header: ~570 reads of a
+ * few dozen bytes spread over the whole OBB, ~4 ms each on the memory card
+ * (1.8-2.5 s). On a boot without a cache file, reads of up to
+ * RC_MAX_READ bytes are recorded until ecd_obb_rcache_save() (called once
+ * start-up is done) writes them to <obb>.rcache. Later boots load that file
+ * with one read and answer any read that lies inside a recorded one from
+ * memory. The file starts with the OBB's size and modification time, so a
+ * new OBB records a new cache. */
+#define RC_MAX_READ    4096u
+#define RC_MAX_ENTRIES 8192
+#define RC_MAGIC       0x31435245u   /* "ERC1" */
+typedef struct { int64_t off; uint32_t len, data; } rc_entry;
+typedef struct { uint32_t magic, count, data_len, pad; int64_t obb_size, obb_mtime; } rc_header;
+static struct {
+    int state;            /* 0 none, 1 recording, 2 serving */
+    int64_t obb_size, obb_mtime;
+    rc_entry *e;
+    uint32_t n, cap;
+    uint8_t *data;
+    uint32_t data_len, data_cap;
+    char path[280];
+    uint32_t served;
+} s_rc;
+
+static int64_t obb_mtime(const char *path) {
+    SceIoStat st;
+    if (sceIoGetstat(path, &st) < 0) return 0;
+    return (int64_t)st.st_mtime.year << 40 | (int64_t)st.st_mtime.month << 32 |
+           (int64_t)st.st_mtime.day << 24 | (int64_t)st.st_mtime.hour << 16 |
+           (int64_t)st.st_mtime.minute << 8 | st.st_mtime.second;
+}
+
+static void rc_open(const char *obb, int64_t size) {
+    rc_header h;
+    snprintf(s_rc.path, sizeof(s_rc.path), "%s.rcache", obb);
+    s_rc.obb_size = size;
+    s_rc.obb_mtime = obb_mtime(obb);
+    SceUID fd = sceIoOpen(s_rc.path, SCE_O_RDONLY, 0);
+    if (fd >= 0) {
+        if (sceIoRead(fd, &h, sizeof(h)) == (int)sizeof(h) && h.magic == RC_MAGIC &&
+            h.obb_size == size && h.obb_mtime == s_rc.obb_mtime && h.count <= RC_MAX_ENTRIES) {
+            s_rc.e = malloc(h.count * sizeof(rc_entry));
+            s_rc.data = malloc(h.data_len ? h.data_len : 1);
+            if (s_rc.e && s_rc.data &&
+                sceIoRead(fd, s_rc.e, h.count * sizeof(rc_entry)) == (int)(h.count * sizeof(rc_entry)) &&
+                sceIoRead(fd, s_rc.data, h.data_len) == (int)h.data_len) {
+                s_rc.n = h.count;
+                s_rc.data_len = h.data_len;
+                s_rc.state = 2;
+                sceIoClose(fd);
+                LOGI("[OBB] start-up read cache: %u reads, %u KB", h.count, h.data_len >> 10);
+                return;
+            }
+            free(s_rc.e); free(s_rc.data);
+            s_rc.e = NULL; s_rc.data = NULL;
+        }
+        sceIoClose(fd);
+        LOGI("[OBB] start-up read cache %s is stale; recording a new one", s_rc.path);
+    }
+    s_rc.state = 1;
+}
+
+/* Recording: remember a small read (OBB lock held). */
+static void rc_record(int64_t off, const void *buf, size_t len) {
+    if (s_rc.state != 1 || len == 0 || len > RC_MAX_READ || s_rc.n >= RC_MAX_ENTRIES) return;
+    if (s_rc.n == s_rc.cap) {
+        uint32_t cap = s_rc.cap ? s_rc.cap * 2 : 256;
+        rc_entry *ne = realloc(s_rc.e, cap * sizeof(rc_entry));
+        if (!ne) return;
+        s_rc.e = ne; s_rc.cap = cap;
+    }
+    if (s_rc.data_len + len > s_rc.data_cap) {
+        uint32_t cap = s_rc.data_cap ? s_rc.data_cap * 2 : 64 * 1024;
+        while (cap < s_rc.data_len + len) cap *= 2;
+        uint8_t *nd = realloc(s_rc.data, cap);
+        if (!nd) return;
+        s_rc.data = nd; s_rc.data_cap = cap;
+    }
+    s_rc.e[s_rc.n].off = off;
+    s_rc.e[s_rc.n].len = (uint32_t)len;
+    s_rc.e[s_rc.n].data = s_rc.data_len;
+    memcpy(s_rc.data + s_rc.data_len, buf, len);
+    s_rc.data_len += (uint32_t)len;
+    s_rc.n++;
+}
+
+/* Serving: copy [off, off+len) if one recorded read contains it. */
+static int rc_lookup(int64_t off, void *buf, size_t len) {
+    uint32_t lo = 0, hi = s_rc.n;
+    while (lo < hi) {   /* first entry with e.off > off */
+        uint32_t mid = (lo + hi) / 2;
+        if (s_rc.e[mid].off <= off) lo = mid + 1; else hi = mid;
+    }
+    /* entries are sorted by offset; check a few that start at or before off */
+    for (int k = 0; k < 4 && lo > 0; k++, lo--) {
+        const rc_entry *e = &s_rc.e[lo - 1];
+        if (off >= e->off && off + (int64_t)len <= e->off + (int64_t)e->len) {
+            memcpy(buf, s_rc.data + e->data + (off - e->off), len);
+            s_rc.served++;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int rc_cmp(const void *a, const void *b) {
+    const rc_entry *x = a, *y = b;
+    return x->off < y->off ? -1 : x->off > y->off;
+}
+
+void ecd_obb_rcache_save(void) {
+    io_lock();
+    if (s_rc.state == 2) {
+        LOGI("[OBB] start-up read cache answered %u reads", s_rc.served);
+    } else if (s_rc.state == 1 && s_rc.n) {
+        rc_header h = { RC_MAGIC, s_rc.n, s_rc.data_len, 0, s_rc.obb_size, s_rc.obb_mtime };
+        qsort(s_rc.e, s_rc.n, sizeof(rc_entry), rc_cmp);
+        char tmp[290];
+        snprintf(tmp, sizeof(tmp), "%s.tmp", s_rc.path);
+        SceUID fd = sceIoOpen(tmp, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        int ok = fd >= 0 &&
+                 sceIoWrite(fd, &h, sizeof(h)) == (int)sizeof(h) &&
+                 sceIoWrite(fd, s_rc.e, s_rc.n * sizeof(rc_entry)) == (int)(s_rc.n * sizeof(rc_entry)) &&
+                 sceIoWrite(fd, s_rc.data, s_rc.data_len) == (int)s_rc.data_len;
+        if (fd >= 0) sceIoClose(fd);
+        if (ok) {
+            sceIoRemove(s_rc.path);
+            ok = sceIoRename(tmp, s_rc.path) >= 0;
+        }
+        LOGI("[OBB] start-up read cache: recorded %u reads (%u KB)%s", s_rc.n, s_rc.data_len >> 10,
+             ok ? "" : ", but could not write it");
+    }
+    /* Either way, stop: later reads are the game's own, not start-up's. */
+    free(s_rc.e); free(s_rc.data);
+    memset(&s_rc, 0, sizeof(s_rc));
+    s_rc.state = 3;
+    io_unlock();
+}
+
 static int get_or_open_obb_backing_locked(const char *mapped) {
     for (int i = 0; i < MAX_OBB_BACKINGS; i++) {
         if (g_obb_backings[i].in_use && strcmp(g_obb_backings[i].path, mapped) == 0) {
@@ -411,6 +560,7 @@ static int get_or_open_obb_backing_locked(const char *mapped) {
     }
     LOGI("[OBB] Opened shared backing #%d: %s (size=%lld B, cache=%u KB)",
          bi, mapped, (long long)bk->size, (unsigned)((OBB_CACHE_SLOTS * OBB_CACHE_SZ) / 1024u));
+    if (bi == 0 && s_rc.state == 0) rc_open(mapped, bk->size);
     return bi;
 }
 
@@ -467,6 +617,7 @@ int bionic_open(const char *path, int flags, ...) {
         g_obb_fds[slot].in_use  = 1;
         g_obb_fds[slot].backing = bi;
         g_obb_fds[slot].pos     = 0;
+        g_obb_fds[slot].last_end = -1;
         g_obb_open_cur++;
         if (g_obb_open_cur > g_obb_open_peak) {
             g_obb_open_peak = g_obb_open_cur;
@@ -521,6 +672,26 @@ int bionic_close(int fd) {
     return close(fd);
 }
 
+/* Read statistics, logged by ecd_io_stats (development builds). */
+static struct {
+    uint32_t obb_reads, obb_hits, obb_misses, obb_direct, other_reads;
+    uint64_t obb_bytes, pread_bytes, pread_us, other_bytes, other_us;
+} s_io;
+
+void ecd_io_stats(const char *label)
+{
+#ifndef ECD_RELEASE
+    LOGI("IO %s: OBB %u reads %u KB (cache %u hits, %u misses; %u direct), sceIoPread %u KB in %u ms; "
+         "files %u reads %u KB in %u ms", label,
+         s_io.obb_reads, (unsigned)(s_io.obb_bytes >> 10), s_io.obb_hits, s_io.obb_misses, s_io.obb_direct,
+         (unsigned)(s_io.pread_bytes >> 10), (unsigned)(s_io.pread_us / 1000),
+         s_io.other_reads, (unsigned)(s_io.other_bytes >> 10), (unsigned)(s_io.other_us / 1000));
+    memset(&s_io, 0, sizeof(s_io));
+#else
+    (void)label;
+#endif
+}
+
 ssize_t bionic_read(int fd, void *buf, size_t count) {
     if (!buf || count == 0) return 0;
     if (is_urandom_vfd(fd)) {
@@ -540,6 +711,16 @@ ssize_t bionic_read(int fd, void *buf, size_t count) {
         ObbBacking *bk = &g_obb_backings[of->backing];
         if (!bk->in_use || of->pos >= bk->size) { io_unlock(); return 0; }
         if (of->pos + (int64_t)count > bk->size) count = (size_t)(bk->size - of->pos);
+        s_io.obb_reads++;
+        s_io.obb_bytes += count;
+        int sequential = of->last_end == of->pos;
+        if (s_rc.state == 2 && of->backing == 0 && rc_lookup(of->pos, buf, count)) {
+            of->pos += (int64_t)count;
+            of->last_end = of->pos;
+            io_unlock();
+            return (ssize_t)count;
+        }
+        int64_t rc_start = of->pos;
 
         uint8_t *dst = (uint8_t *)buf;
         size_t total = 0;
@@ -558,6 +739,7 @@ ssize_t bionic_read(int fd, void *buf, size_t count) {
                     }
                 }
                 if (hit) {
+                    s_io.obb_hits++;
                     hit->stamp = ++bk->lru_clock;
                     size_t off_in = (size_t)(of->pos - hit->off);
                     size_t take = hit->len - off_in;
@@ -579,8 +761,16 @@ ssize_t bionic_read(int fd, void *buf, size_t count) {
                 }
                 if (vic) {
                     int64_t aligned = of->pos & ~4095LL;
-                    int rd = sceIoPread(bk->sce_fd, vic->data, OBB_CACHE_SZ, (SceOff)aligned);
+                    /* random: the chunk must still cover this read */
+                    SceSize chunk = OBB_CACHE_SZ;
+                    if (!sequential && (of->pos - aligned) + (int64_t)rem <= (int64_t)OBB_RANDOM_CHUNK)
+                        chunk = OBB_RANDOM_CHUNK;
+                    uint64_t t0 = sceKernelGetProcessTimeWide();
+                    int rd = sceIoPread(bk->sce_fd, vic->data, chunk, (SceOff)aligned);
+                    s_io.pread_us += sceKernelGetProcessTimeWide() - t0;
+                    s_io.obb_misses++;
                     if (rd <= 0) break;
+                    s_io.pread_bytes += (uint64_t)rd;
                     bk->phys_pos = aligned + rd;
                     vic->off   = aligned;
                     vic->len   = (size_t)rd;
@@ -599,16 +789,27 @@ ssize_t bionic_read(int fd, void *buf, size_t count) {
             }
 
             /* 2. Direct large read (single-syscall sceIoPread) */
+            uint64_t t0 = sceKernelGetProcessTimeWide();
             int rd = sceIoPread(bk->sce_fd, dst + total, (SceSize)rem, (SceOff)of->pos);
+            s_io.pread_us += sceKernelGetProcessTimeWide() - t0;
+            s_io.obb_direct++;
             if (rd <= 0) break;
+            s_io.pread_bytes += (uint64_t)rd;
             of->pos      += rd;
             bk->phys_pos  = of->pos;
             total        += (size_t)rd;
         }
+        of->last_end = of->pos;
+        if (s_rc.state == 1 && of->backing == 0) rc_record(rc_start, buf, total);
         io_unlock();
         return (ssize_t)total;
     }
-    return read(fd, buf, count);
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    ssize_t r = read(fd, buf, count);
+    s_io.other_us += sceKernelGetProcessTimeWide() - t0;
+    s_io.other_reads++;
+    if (r > 0) s_io.other_bytes += (uint64_t)r;
+    return r;
 }
 
 ssize_t bionic_write(int fd, const void *buf, size_t count) {
@@ -735,7 +936,12 @@ size_t bionic_fread(void *ptr, size_t size, size_t nmemb, FILE *f) {
         }
         return got / size;
     }
-    return fread(ptr, size, nmemb, translate_std_file(f));
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    size_t r = fread(ptr, size, nmemb, translate_std_file(f));
+    s_io.other_us += sceKernelGetProcessTimeWide() - t0;
+    s_io.other_reads++;
+    s_io.other_bytes += (uint64_t)r * size;
+    return r;
 }
 
 size_t bionic_fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f) {
