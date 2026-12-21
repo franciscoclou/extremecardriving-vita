@@ -82,6 +82,40 @@ static void note_top(void *method, uint32_t us)
     if (us > s_top[min].us) { s_top[min].method = method; s_top[min].us = us; }
 }
 
+/* JIT time by class, for the boot report: open addressing on the
+ * MonoClass pointer. */
+#define KCLS 1024
+typedef struct { void *klass; uint32_t us, n; } kcls_t;
+static kcls_t s_kcls[KCLS];
+static volatile int s_kcls_lock;
+
+static void note_class(void *method, uint32_t us)
+{
+    void *k = s_method_class ? s_method_class(method) : NULL;
+    uint32_t h = ((uintptr_t)k >> 3) * 2654435761u >> 22;
+    while (__atomic_exchange_n(&s_kcls_lock, 1, __ATOMIC_ACQUIRE))
+        sceKernelDelayThread(10);   /* yield: plain spinning can livelock on the Vita */
+    for (int i = 0; i < KCLS; i++) {
+        kcls_t *e = &s_kcls[(h + i) & (KCLS - 1)];
+        if (e->klass == k || !e->klass) { e->klass = k; e->us += us; e->n++; break; }
+    }
+    __atomic_store_n(&s_kcls_lock, 0, __ATOMIC_RELEASE);
+}
+
+static void log_classes(void)
+{
+    for (int pass = 0; pass < 60; pass++) {
+        int best = -1;
+        for (int i = 0; i < KCLS; i++)
+            if (s_kcls[i].klass && s_kcls[i].n && (best < 0 || s_kcls[i].us > s_kcls[best].us)) best = i;
+        if (best < 0 || s_kcls[best].us < 5000) break;
+        kcls_t *e = &s_kcls[best];
+        LOGI("MONOPROF class %s.%s: JIT %.1f ms, %u methods",
+             s_class_ns ? s_class_ns(e->klass) : "", s_class_name(e->klass), e->us / 1000.0, e->n);
+        e->n = 0;
+    }
+}
+
 static void jit_start(void *prof, void *method) { (void)prof; (void)method; push(); }
 static void jit_end(void *prof, void *method, int result)
 {
@@ -90,6 +124,7 @@ static void jit_end(void *prof, void *method, int result)
     __atomic_fetch_add(&s_us[K_JIT], us, __ATOMIC_RELAXED);
     __atomic_fetch_add(&s_n[K_JIT], 1, __ATOMIC_RELAXED);
     note_top(method, us);   /* racy across threads; fine for a log */
+    note_class(method, us);
 }
 static void cls_start(void *prof, void *k) { (void)prof; (void)k; push(); }
 static void cls_end(void *prof, void *k, int result)
@@ -167,6 +202,7 @@ void ecd_monoprof_frame(void)
         LOGI("MONOPROF totals by frame %u: JIT %.0f ms (%u methods), classes %.0f ms (%u), "
              "assemblies %.0f ms (%u)", frame, s_tot_us[K_JIT] / 1000.0, s_tot_n[K_JIT],
              s_tot_us[K_CLASS] / 1000.0, s_tot_n[K_CLASS], s_tot_us[K_ASM] / 1000.0, s_tot_n[K_ASM]);
+        if (frame < 600) log_classes();   /* start-up, menu and first level */
     }
     frame++;
 }
