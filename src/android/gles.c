@@ -25,6 +25,8 @@
 #include <string.h>
 #include <vitaGL.h>
 
+#include "game/prof.h"
+
 #define SOFTFP __attribute__((pcs("aapcs")))
 
 /* ------------------------------------------------------------------ */
@@ -529,23 +531,83 @@ static unsigned s_frames;
 static uint64_t s_window_start;
 static unsigned s_window_frames;
 
+/* Frame timing, logged with the fps every 5 s: "cpu" is the time from
+ * the end of one swap to the start of the next (Unity's whole frame on
+ * the CPU, GL calls included), "swap" the time inside vglSwapBuffers
+ * (waiting for the GPU and vblank). */
+static uint64_t s_swap_end, s_cpu_sum, s_swap_sum;
+static uint32_t s_cpu_max, s_slow, s_draws, s_draw_sum, s_draw_max;
+
+static uint64_t s_draw_us, s_upload_us, s_upload_bytes;
+#define T0() uint64_t t0_ = sceKernelGetProcessTimeWide()
+#define T1(acc) (acc) += sceKernelGetProcessTimeWide() - t0_
+
+static void w_glDrawArrays(GLenum mode, GLint first, GLsizei count)
+{
+    T0();
+    s_draws++;
+    glDrawArrays(mode, first, count);
+    T1(s_draw_us);
+}
+static void w_glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *idx)
+{
+    T0();
+    s_draws++;
+    glDrawElements(mode, count, type, idx);
+    T1(s_draw_us);
+}
+static void w_glBufferData(GLenum t, GLsizeiptr size, const void *data, GLenum usage)
+{
+    T0();
+    glBufferData(t, size, data, usage);
+    s_upload_bytes += (uint64_t)size;
+    T1(s_upload_us);
+}
+static void w_glBufferSubData(GLenum t, GLintptr off, GLsizeiptr size, const void *data)
+{
+    T0();
+    glBufferSubData(t, off, size, data);
+    s_upload_bytes += (uint64_t)size;
+    T1(s_upload_us);
+}
+
 static EGLBoolean e_eglSwapBuffers(EGLDisplay d, EGLSurface s)
 {
-    uint64_t now;
+    uint64_t start = sceKernelGetProcessTimeWide(), now;
     (void)d; (void)s;
     vglSwapBuffers(GL_FALSE);
     now = sceKernelGetProcessTimeWide();
     if (s_frames++ == 0) {
         LOGI("EGL: first eglSwapBuffers");
         s_window_start = now;
+    } else {
+        uint32_t cpu = (uint32_t)(start - s_swap_end);
+        s_cpu_sum += cpu;
+        s_swap_sum += now - start;
+        if (cpu > s_cpu_max) s_cpu_max = cpu;
+        if (cpu > 16000) s_slow++;
+        s_draw_sum += s_draws;
+        if (s_draws > s_draw_max) s_draw_max = s_draws;
     }
+    s_swap_end = now;
+    s_draws = 0;
+    ecd_prof_frame();
     s_window_frames++;
     if (now - s_window_start >= 5000000) {
-        LOGI("GL: frame %u, %.1f fps; shaders %u ok / %u failed, programs %u ok / %u failed",
+        unsigned n = s_window_frames ? s_window_frames : 1;
+        LOGI("GL: frame %u, %.1f fps; cpu %.1f ms avg / %.1f max, %u frames over 16 ms; "
+             "swap %.1f ms; draws %u avg / %u max, %.1f ms; buffer uploads %.1f ms, %u KB; "
+             "shaders %u, programs %u",
              s_frames, s_window_frames * 1e6 / (double)(now - s_window_start),
-             s_shaders_ok, s_shaders_bad, s_programs_ok, s_programs_bad);
+             s_cpu_sum / 1000.0 / n, s_cpu_max / 1000.0, s_slow,
+             s_swap_sum / 1000.0 / n, s_draw_sum / n, s_draw_max, s_draw_us / 1000.0 / n,
+             s_upload_us / 1000.0 / n, (unsigned)(s_upload_bytes / 1024 / n),
+             s_shaders_ok, s_programs_ok);
+        s_draw_us = s_upload_us = s_upload_bytes = 0;
         s_window_start = now;
         s_window_frames = 0;
+        s_cpu_sum = s_swap_sum = 0;
+        s_cpu_max = s_slow = s_draw_sum = s_draw_max = 0;
     }
     return 1;
 }
@@ -582,12 +644,12 @@ const so_default_dynlib ecd_gles_dynlib[] = {
     D(glActiveTexture), D(glAttachShader), D(glBindBuffer),
     W(glBindFramebuffer), D(glBindRenderbuffer), D(glBindTexture),
     D(glBlendEquationSeparate), D(glBlendFuncSeparate), D(glBlendFunc), D(glBlendEquation),
-    D(glBufferData), D(glBufferSubData), D(glCheckFramebufferStatus), D(glClear),
+    W(glBufferData), W(glBufferSubData), D(glCheckFramebufferStatus), D(glClear),
     D(glClearStencil), D(glColorMask), D(glCopyTexSubImage2D), D(glCreateProgram),
     D(glCreateShader), D(glCullFace), D(glDeleteBuffers), D(glDeleteFramebuffers),
     D(glDeleteRenderbuffers), D(glDeleteShader), D(glDeleteTextures),
     D(glDepthFunc), D(glDepthMask), D(glDisable), D(glDisableVertexAttribArray),
-    D(glDrawArrays), D(glDrawElements), D(glEnable), D(glEnableVertexAttribArray),
+    W(glDrawArrays), W(glDrawElements), D(glEnable), D(glEnableVertexAttribArray),
     D(glFinish), D(glFlush), D(glFramebufferRenderbuffer), D(glFramebufferTexture2D),
     D(glFrontFace), D(glGenBuffers), D(glGenFramebuffers), D(glGenRenderbuffers),
     D(glGenTextures), D(glGenerateMipmap), D(glGetActiveAttrib), D(glGetActiveUniform),

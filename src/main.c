@@ -19,6 +19,9 @@
 #include "android/dynlib.h"
 #include "android/input.h"
 #include "game/pad.h"
+#include "game/prof.h"
+#include "game/impcount.h"
+#include "android/emutls.h"
 #include "platform/audio.h"
 #include "android/mono_gc_vita.h"
 #include "jni/unity_jni.h"
@@ -472,16 +475,27 @@ int main(void)
         /* libmono resolves against our table only (it needs nothing from
          * the other two); the others also see what earlier libs export. */
         unresolved += dynlib_resolve_module(&s_mods[i], i == 0);
+#ifndef ECD_RELEASE
+        ecd_impcount_install(&s_mods[i], k_libs[i]);
+#endif
         if (i == 0) {
             if (ecd_patch_libmono(&s_mods[0]) < 0)
                 fatal("libmono.so does not match version 4.17.6.\n\n"
                       "Run make_game_data.py again on the 4.17.6 APK.");
             mono_gc_vita_bind_libmono(&s_mods[0]);
             ecd_pad_bind(libmono_sym);
+#ifndef ECD_RELEASE
+            ecd_prof_bind(libmono_sym);
+#endif
         }
         so_flush_caches(&s_mods[i]);
     }
     LOGI("%d imports left unresolved across %d libraries", unresolved, N_LIBS);
+#ifndef ECD_RELEASE
+    ecd_impcount_bench();
+    ecd_tls_selftest();
+    bionic_setenv("GC_PRINT_STATS", "1", 1);   /* Boehm: time and roots of each GC */
+#endif
 
     /* Fake /proc/self/{maps,stat,...} under ux0:data/ecds/proc: Boehm GC
      * takes the main stack's base from /proc/self/stat and exits with
