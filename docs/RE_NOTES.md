@@ -670,3 +670,62 @@ Removing optimisation flags saved only ~15%.
   ...). Unity's NEON vertex paths are in use.
 - AutoQualityChooser picks among QualitySettings levels; this game has
   only "Fastest".
+
+## Free shop and offline services (Assembly-CSharp 4.17.6)
+
+### Unibill (Assembly-CSharp-firstpass) and our fake Google Play
+
+- The player's cash *is* Unibill's virtual currency "credits"
+  (PlayerPrefs). So BillingManager.Start must keep running: it
+  initialises Unibiller. Credit amounts (BillingManager
+  ProcessConsumablePurchase): mini 1000, small 5500, medium 11500, big
+  24000, mega 62500, exclusive 200000; the starter pack adds a car, 3500
+  and no-ads.
+- Platform: UnibillConfiguration's ctor maps RuntimePlatform.Android
+  (11) to `androidBillingPlatform` from the bundled config
+  (`assets/bin/Data/42b7f92f37b554845b0b978e0b7202d5`: "GooglePlay",
+  useHostedConfig false), i.e. GooglePlayBillingService.
+- That service talks to Java `com.outlinegames.unibill.UniBill`
+  (`instance`, `initialise(json)`, `purchaseProduct(json)`,
+  `restoreTransactions`, `finishTransaction`, `pollForConsumables`), and
+  Java answers with UnitySendMessage("GooglePlayCallbackMonoBehaviour",
+  `onProductListReceived` / `onPurchaseSucceeded` /
+  `onTransactionsRestored`, json). `src/jni/store.c` plays Java: every
+  product at price "FREE", every purchase succeeds with a fake receipt.
+  Replies are queued and sent from the game loop before nativeRender.
+- AndroidJavaClass finds classes through `java.lang.Class.forName`
+  (Unity's _AndroidJNIHelper.FindClass), not JNI FindClass. Until we
+  answered it, every AndroidJavaClass resolved to java/lang/Object.
+- GooglePlayBillingService.verifyReceipt (0x060008ce) checks Google's RSA
+  signature; it gets an `ldc.i4.1; ret` body.
+- BillingManager.onPurchased credits first, then calls
+  ManagerAnalytics.FireIAPPurchased (0x06003d75) last, which throws a
+  NullReferenceException offline (FireRevenueEvent). Emptied.
+
+Vita, 2026-12-22: the starter pack (car, no ads, 3500), the 200000 pack
+twice and the daily reward all credited; the totals survive a restart.
+
+### Internet time
+
+InternetTimeUtility.Init (on remote-config load) runs
+UpdateTimeFromInternet: for each server (time.google.com,
+time.nist.gov, time.windows.com) it starts GetNetworkTime(server) (a
+48-byte NTP request over UDP port 123), waits 0.5 s, and adopts
+`dateStatic` if that coroutine set it; then it fires
+OnInternetTimeIsReady (TimeManager.OnInternetUtilityReady: current
+day, played days, rewards). If every server fails it retries, forever.
+Without it, GUIStoreLogic.ShowInternetFailedPanel ("CONNECTION FAIL /
+CHECK YOUR INTERNET CONNECTION") came up on opening the store
+(DailyRewardLogic.UpdateDailyReward), and daily/hourly rewards never
+unlocked.
+
+`<GetNetworkTime>c__Iterator51.MoveNext` (0x0600449f, RVA 0x100148,
+file offset 0xfe348, fat header, 901 bytes) is rewritten in Mono's
+in-memory image to `dateStatic = new DateTime?(DateTime.UtcNow);
+return false;` (tokens in ilpatch.c). The game then takes the Vita's
+clock as internet time through its normal path. **The same code under a
+fat header (no locals, MoreSects cleared) was rejected by Mono**:
+"InvalidProgramException: Invalid IL code … IL_001e" (just past the
+end). Under a tiny header it works. Cause not found.
+Mono's mono_class_from_name skips nested types, so the body is checked
+by its bytes, not looked up by name.
