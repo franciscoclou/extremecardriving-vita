@@ -27,6 +27,7 @@
 #include "jni/store.h"
 #include "platform/log.h"
 
+#include "android/bionic_sys.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,8 +156,11 @@ void ecd_store_purchase(const char *json)
     sb_escaped(&receipt, inner.p ? inner.p : "");
     sb_str(&receipt, "\",\"signature\":\"dml0YQ==\"}");
 
-    char txn[32];
-    snprintf(txn, sizeof(txn), "vita.%u", ++s_txn);
+    char txn[48];
+    /* Unibill keeps every transaction id it has seen (PlayerPrefs) and
+     * ignores a repeat, leaving the store's spinner up: ids must be
+     * unique across launches, so they carry the clock. */
+    snprintf(txn, sizeof(txn), "vita.%llx.%u", (unsigned long long)bionic_get_unix_us(), ++s_txn);
     sb_str(&b, "{\"productId\":\"");
     sb_escaped(&b, id);
     sb_str(&b, "\",\"signature\":\"");
