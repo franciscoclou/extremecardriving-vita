@@ -14,5 +14,7 @@ extern const int ecd_ndk_dynlib_size;           /* bytes */
 
 /* The fake ANativeWindow handed out for the UnityPlayer's Surface. */
 void *ecd_ndk_window(void);
+/* Tilt: while on, the accelerometer's x (in g, Unity's sign) is x. */
+void ecd_sensor_override_x(int on, float x);
 
 #endif
