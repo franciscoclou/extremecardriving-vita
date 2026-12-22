@@ -122,7 +122,9 @@ static int s_hide;                                   /* the player's choice */
 static uint32_t s_hidden[MAX_HIDDEN];                /* gchandles of what we hid */
 static int s_n_hidden;
 static uint32_t s_hidden_gui;                        /* GUIGameLogic they belong to */
-static uint64_t s_combo_down;
+#ifndef ECD_RELEASE
+static uint64_t s_combo_down;                        /* dev Workshop combo */
+#endif
 
 void ecd_pad_bind(void *(*sym)(const char *name))
 {
