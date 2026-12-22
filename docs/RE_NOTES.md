@@ -729,3 +729,43 @@ fat header (no locals, MoreSects cleared) was rejected by Mono**:
 end). Under a tiny header it works. Cause not found.
 Mono's mono_class_from_name skips nested types, so the body is checked
 by its bytes, not looked up by name.
+
+## Control modes, tilt and hiding the HUD (Assembly-CSharp 4.17.6)
+
+CarMain.SendInput steers by `Manager.controls`: 0 wheel
+(GameLogic.steer, a CarSteeringWheel: `wheelAngleScaledToOne =
+-wheelAngle / wheelAngleMax`, max 140, set by doSteeringWidgetRotation;
+Update springs it back unless isPressed/isReset), 1 tilt
+(clamp(Input.acceleration.x * 1.3, -1, 1)), 2 arrows (dirLeft +
+dirRight). Gas, brakes and handbrake are the same fields in every mode.
+The touch wheel (NGUI OnPress/OnDrag) works with a steady finger. The
+agent's synthetic swipes drop contact now and then, and each re-press
+resets wheelOldAngle, so they barely turn it.
+
+Accelerometer (libunity): ASensorManager_createEventQueue(mgr, looper,
+ident 2, callback, NULL) at +0x3dd3a4; the callback (+0x3e6d08) drains
+the queue with hasEvents/getEvents (ASensorEvent, 104 bytes, data at
++24) and sets Input.acceleration = -data / 9.80665 (constant at
++0x3e759c), remapped by display rotation. Android's looper calls the
+callback when the queue fd is readable; ours calls it from
+ALooper_pollAll (which then returns ALOOPER_POLL_CALLBACK, -2). SceMotion
+reports gravity in g, face up on a table (0, 0.03, -1), which is Unity's
+convention already.
+
+HUD (GUIGameLogic): `arrows` and `steeringWheel` are GameObjects that
+ReloadSettings switches per mode; `btLights` is a component; the pedals
+and the other HUD buttons are GUIGameButton components told apart by
+`function` (GameButtonFunction: NextCamera 12, ResetCar 13, Gas 14,
+Brake 15, Handbrake 16, DirLeft 22, DirRight 23, PlayHorn 63,
+SwitchCarLights 64). game/pad.c hides those with GameObject.SetActive.
+
+Workshop ("Car Paint Workshop"): level 3, entered with
+WorkshopDoorLogic.GoToWorkshop -> GameLogic.GoToWorkshop ->
+Application.LoadLevel(3); back with LoadLevel(2), the whole city again.
+Vita, 2026-12-22, shaders cached: in 1.7 s, out ~6.5 s (a 5.8 s load
+frame). It needs 28 + 40 shaders not used elsewhere, compiled on a first
+visit (that visit took the user ~30 s).
+
+Unibill keeps every transaction id it has seen and ignores a repeat
+("Transaction … already recorded"); the store's spinner then never
+closes. The fake ids carry the clock.
