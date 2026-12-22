@@ -201,9 +201,11 @@ static void run_unity(void)
         ecd_store_pump();                 /* shop replies, as Java would send them */
         r = render(env, player);
         ecd_jitwarm_frame(frame);
+        mono_gc_vita_frame();
 #ifndef ECD_RELEASE
         ecd_monoprof_frame();
         ecd_prof_frame();
+        if (frame % 300 == 0) mono_gc_vita_log_state();
         ecd_sitprof_main_frame(frame);
         if (frame < 3) {
             char what[24];

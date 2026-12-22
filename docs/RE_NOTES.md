@@ -769,3 +769,23 @@ visit (that visit took the user ~30 s).
 Unibill keeps every transaction id it has seen and ignores a repeat
 ("Transaction … already recorded"); the store's spinner then never
 closes. The fake ids carry the clock.
+
+### Boehm collect-or-expand, and the allocation cap (libmono, 4.17.6)
+
+Boehm 6.x in libmono counts in words (x4 for bytes).
+`GC_collect_or_expand` (0x2bea10) collects only if GC_incremental
+(GOT 0x3ad9e0) and GC_dont_gc (GOT 0x3ad908) are 0 and
+GC_should_collect (0x2bcdb0) is true: words allocated since the last
+collection (0x2bcc44) >= min_words_allocd (0x2bcb30), roughly
+(2 x pointer-holding heap + atomic heap / 4 + stacks + roots) /
+GC_free_space_divisor. Otherwise it grows the heap by 64 KB..8 MB.
+
+With the divisor patched to 1 (patches.c) that threshold can rise as fast
+as the game allocates, or faster. On the Vita (2026-12-22), after a
+Workshop round trip, no collection came: the heap went 25 -> 100 MB in
+90 s with frames getting slower, then `mmap FAILED (used=47 MB / 48 MB)`,
+OutOfMemoryException in Skidmarks.LateUpdate and exit(1), with no dump.
+`mono_gc_vita_frame()` (all builds, game thread, each frame) calls
+`mono_gc_collect(0)` once 12 MB were allocated since the last collection.
+Measured afterwards: heap steady at 16.9 MB through a Workshop round trip
+and 6 min of driving, one 58 ms GC frame about every 100 s.

@@ -136,8 +136,52 @@ void mono_gc_vita_init(void) {
     LOGE("[MONO-VM] Failed to allocate RWX arena!");
 }
 
+static uintptr_t g_mono_base;
+static void (*g_mono_gc_collect)(int generation);
+
+/* Boehm's GC_collect_or_expand (libmono+0x2bea10) collects only if
+ * GC_incremental (GOT 0x3ad9e0) and GC_dont_gc (GOT 0x3ad908) are 0 and
+ * GC_should_collect (0x2bcdb0) agrees: words allocated since the last
+ * collection (0x2bcc44) >= min_words_allocd (0x2bcb30), which is about
+ * (2 * pointer-holding heap + atomic heap / 4 + stacks + roots) /
+ * GC_free_space_divisor. Otherwise it grows the heap. With the divisor at
+ * 1 (patches.c) the threshold can rise as fast as the game allocates
+ * pointer-holding memory, or faster: then no collection ever comes, the
+ * heap grows by 8 MB at a time until the VM pool is gone, and Mono dies
+ * of OutOfMemoryException (Vita, 2026-12-22: 25 -> 100 MB in 90 s after
+ * a Workshop round trip, Skidmarks.LateUpdate). So the game thread
+ * forces a collection once GC_ALLOC_CAP bytes were allocated since the
+ * last one, whatever Boehm's threshold says. */
+#define GC_ALLOC_CAP (12u << 20)
+#define BOEHM_ADJ_WORDS_ALLOCD 0x2bcc44u
+#define BOEHM_MIN_WORDS_ALLOCD 0x2bcb30u
+
+void mono_gc_vita_frame(void) {
+    if (!g_mono_base || !g_mono_gc_collect) return;
+    unsigned (*adj)(void) = (unsigned (*)(void))(g_mono_base + BOEHM_ADJ_WORDS_ALLOCD);
+    unsigned allocd = adj() * 4u;
+    if (allocd < GC_ALLOC_CAP) return;
+    unsigned (*min)(void) = (unsigned (*)(void))(g_mono_base + BOEHM_MIN_WORDS_ALLOCD);
+    LOGI("[MONO-GC] %u KB allocated since the last collection (Boehm would wait for %u KB): collecting",
+         allocd >> 10, (min() * 4u) >> 10);
+    g_mono_gc_collect(0);
+}
+
+/* Development aid: the inputs above. */
+void mono_gc_vita_log_state(void) {
+    if (!g_mono_base) return;
+    int dont_gc = **(int **)(g_mono_base + 0x3ad908u);
+    int incremental = **(int **)(g_mono_base + 0x3ad9e0u);
+    unsigned (*adj)(void) = (unsigned (*)(void))(g_mono_base + BOEHM_ADJ_WORDS_ALLOCD);
+    unsigned (*min)(void) = (unsigned (*)(void))(g_mono_base + BOEHM_MIN_WORDS_ALLOCD);
+    LOGI("[MONO-GC] state: dont_gc %d incremental %d; allocated %u KB, Boehm collects at %u KB",
+         dont_gc, incremental, (adj() * 4u) >> 10, (min() * 4u) >> 10);
+}
+
 void mono_gc_vita_bind_libmono(const so_module *mod_mono) {
     if (!mod_mono || !mod_mono->load_addr) return;
+    g_mono_base = mod_mono->load_addr;
+    g_mono_gc_collect = (void (*)(int))so_symbol(mod_mono, "mono_gc_collect");
     g_orig_parse_opts  = (mono_parse_opts_fn)so_symbol(mod_mono, "mono_jit_parse_options");
     g_orig_jit_init    = (mono_jit_init_ver_fn)so_symbol(mod_mono, "mono_jit_init_version");
     g_gc_lookup_thread = (gc_lookup_thread_fn)so_symbol(mod_mono, "GC_lookup_thread");

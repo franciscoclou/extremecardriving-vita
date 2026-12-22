@@ -65,6 +65,8 @@ int ecd_patch_libmono(const so_module *mono)
      * While driving that was ~1 MB, a 28 ms stop every ~10 s, the cost
      * mostly scanning libunity's 1.7 MB of .data/.bss. With 1 the pauses
      * are as long but about three times rarer, for a few MB more heap.
+     * The threshold can then outrun allocation and never be reached:
+     * mono_gc_vita_frame caps the bytes allocated between collections.
      * GC_time_limit (50) follows it at 0x3b22e4. */
     if (*(volatile uint32_t *)(mono->load_addr + 0x3b22e4) != 50) {
         LOGE("patch GC_free_space_divisor: GC_time_limit not where expected");
