@@ -1,5 +1,5 @@
 /* C# methods replaced before they run: online-only ones emptied, and the
- * internet time taken from the Vita's clock.
+ * Google Play receipt check of the free shop.
  *
  * The Vita build has no sockets (socket() fails with EAFNOSUPPORT), so
  * these always fail, after costing start-up time, mostly in the JIT:
@@ -91,6 +91,10 @@ static const il_patch s_patches[] = {
      * (after the credits): throws a NullReferenceException offline. */
     { A_EMPTY, "", "ManagerAnalytics", "FireIAPPurchased", 4,
       0x06003d75u, 0x001715e6u, 0x000e65b0u, "offline only" },
+    /* The free shop (jni/unity_jni.c, UniBill): our receipts carry no
+     * Google signature, so the RSA check always passes. */
+    { A_TRUE, "Unibill.Impl", "GooglePlayBillingService", "verifyReceipt", 1,
+      0x060008ceu, 0x0004ff6cu, 0x0002cffcu, "free shop" },
 };
 
 /* A method body replaced in place: header and code written over the

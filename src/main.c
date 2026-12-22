@@ -34,6 +34,7 @@
 #include "mono_smoke.h"
 #include "patches.h"
 #include "game/jitwarm.h"
+#include "jni/store.h"
 #include "platform/log.h"
 #include "platform/platform.h"
 
@@ -197,6 +198,7 @@ static void run_unity(void)
             resize(env, player, 960, 544, 960, 544);
         }
         if (frame < 5) LOGI("nativeRender #%u", frame);
+        ecd_store_pump();                 /* shop replies, as Java would send them */
         r = render(env, player);
         ecd_jitwarm_frame(frame);
 #ifndef ECD_RELEASE
@@ -514,6 +516,8 @@ int main(void)
         if (i == 2 && ecd_patch_libunity(&s_mods[2]) < 0)
             fatal("libunity.so does not match version 4.17.6.\n\n"
                   "Run make_game_data.py again on the 4.17.6 APK.");
+        if (i == 2)
+            ecd_store_bind((ecd_send_message_fn)so_symbol(&s_mods[2], "UnitySendMessage"));
         if (i == 0) {
             if (ecd_patch_libmono(&s_mods[0]) < 0)
                 fatal("libmono.so does not match version 4.17.6.\n\n"

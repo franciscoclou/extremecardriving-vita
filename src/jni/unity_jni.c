@@ -19,6 +19,7 @@
  */
 #include "jni/unity_jni.h"
 #include "jni/prefs.h"
+#include "jni/store.h"
 #include "platform/log.h"
 #include "platform/platform.h"
 
@@ -395,6 +396,34 @@ M(m_showVideo)
 }
 M(m_kill)              { UNUSED; LOGW("[JNI] UnityPlayer.kill() -- the game asked to quit"); return V_(); }
 
+/* com.outlinegames.unibill.UniBill: the free shop (jni/store.c) */
+/* java.lang.Class.forName: Unity's _AndroidJNIHelper.FindClass (used by
+ * AndroidJavaClass) asks Java for the class by its dotted name. */
+M(m_forName)
+{
+    char name[124];
+    (void)thiz;
+    return L_(intern(cstr(a[0].l, name, sizeof(name))));
+}
+
+#define UNIBILL "com/outlinegames/unibill/UniBill"
+M(m_uniInstance)   { UNUSED; return L_(new_obj(UNIBILL)); }
+M(m_uniInitialise)
+{
+    static char json[8192];
+    (void)thiz;
+    ecd_store_initialise(cstr(a[0].l, json, sizeof(json)));
+    return V_();
+}
+M(m_uniPurchase)
+{
+    char json[512];
+    (void)thiz;
+    ecd_store_purchase(cstr(a[0].l, json, sizeof(json)));
+    return V_();
+}
+M(m_uniRestore)    { UNUSED; ecd_store_restore(); return V_(); }
+
 /* com.unity3d.player.ReflectionHelper: AndroidJNIHelper.GetMethodID & co.
  * ask Java for a java.lang.reflect.Method/Field/Constructor and turn it into
  * an ID with FromReflectedMethod/Field. Our reflected objects just carry the
@@ -519,6 +548,15 @@ static const mimpl k_methods[] = {
     { "android/view/InputDevice", "getDevice", NULL, m_null },
     { NULL, "getPrimaryOutputSamplingRate", "()I", m_sampleRate },
     { NULL, "getPrimaryOutputFrameCount",   "()I", m_frameCount },
+
+    /* Unibill's Google Play half: the free shop */
+    { "java/lang/Class", "forName",   NULL, m_forName },
+    { UNIBILL, "instance",            NULL, m_uniInstance },
+    { UNIBILL, "initialise",          NULL, m_uniInitialise },
+    { UNIBILL, "purchaseProduct",     NULL, m_uniPurchase },
+    { UNIBILL, "restoreTransactions", NULL, m_uniRestore },
+    { UNIBILL, "finishTransaction",   NULL, m_void },
+    { UNIBILL, "pollForConsumables",  NULL, m_void },
 
     /* UnityPlayer */
     { NULL, "getSplashMode",          "()I", m_zeroI },
