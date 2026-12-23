@@ -818,6 +818,31 @@ start of the first; `this` becomes the first argument.
 - sceAppMgrLaunchAppByUri needs flags 0x20000 for a web address; the system
   itself asks before closing the game.
 
+## Cameras and the right stick (Assembly-CSharp 4.17.6, mod/Look.cs)
+
+`CarCameras.FixedCameras` of the player's car: [0] MainCamera, the chase
+camera (`VehicleCamera` + `SpeedFeedback`), then cameras fixed to the car (by
+the wheel, on the bonnet, in the cockpit). `Next()` cycles, `Current()` is
+the one in use.
+
+- `VehicleCamera.Update` keeps its state in its own transform: SmoothDampAngle
+  of the transform's yaw to the car's heading plus the slip angle (so it turns
+  round in reverse), of its pitch to the car's + xAngle. Only at timeScale 1.
+- Look.Update replaces it with the same sums on angles kept apart, and adds
+  the stick's when writing the transform. 180 degrees/s; back behind the car
+  1 s after the stick is let go, only while the car moves (90 degrees in ~0.8 s
+  at 25 m/s). Standing still the view stays. GTA VI has the same two settings
+  (follow delay, follow speed). Fixed cameras turn in place, 130 degrees each way.
+- SpeedFeedback sets the camera's height from the transform's pitch: Look
+  works it out from the game's pitch alone.
+- If the car changes direction meanwhile, the game's 180 degree turn is taken
+  off the stick's angle, or the view would go the long way round.
+- The game's camera ignores walls. With the view turned, a ray against layers
+  Default, Soils (12) and Building (23) brings it closer. Physics has no
+  raycastsHitTriggers in 4.7 (only Physics2D), so triggers are stepped past.
+- Layers: 8 Car, 9 RemoteCar, 12 Soils, 15 Traffic, 16 TrafficAI, 19 TriggerZone,
+  20 BasicCollider, 21 Wheel, 22 Waypoint, 23 Building, 25 Terrain.
+
 ## Traffic mode (measured on the Vita, 2026-12-23)
 
 Cars: CarController (AI and wheels), AIContoller (pool of maxCars = 8, 7 on

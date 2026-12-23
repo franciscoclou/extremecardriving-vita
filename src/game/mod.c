@@ -130,14 +130,14 @@ void ecd_mod_load(void)
         return;
     }
     klass = M.class_from_name(img, "ECD", "Mod");
-    s_frame = klass ? M.method_from_name(klass, "Frame", 4) : NULL;
+    s_frame = klass ? M.method_from_name(klass, "Frame", 6) : NULL;
     LOGI("MOD: add-on loaded, Frame %p", s_frame);
 }
 
-int ecd_mod_frame(uint32_t buttons, int lx, int ly, int touching)
+int ecd_mod_frame(uint32_t buttons, int lx, int ly, int rx, int ry, int touching)
 {
     int b = (int)buttons;
-    void *args[4] = { &b, &lx, &ly, &touching }, *exc = NULL;
+    void *args[6] = { &b, &lx, &ly, &rx, &ry, &touching }, *exc = NULL;
     if (!s_frame) return 0;
     M.runtime_invoke(s_frame, NULL, args, &exc);
     if (exc) { LOGW("MOD: Frame threw; add-on switched off"); s_frame = NULL; s_mode = 0; }

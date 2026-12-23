@@ -219,7 +219,7 @@ static void poll_buttons(void)
      * after it has been let go. */
     {
         static uint32_t held;
-        if (ecd_mod_frame(c.buttons, c.lx, c.ly, s_touching)) {
+        if (ecd_mod_frame(c.buttons, c.lx, c.ly, c.rx, c.ry, s_touching)) {
             held = c.buttons;
             c.buttons = 0;
             c.lx = c.ly = 128;

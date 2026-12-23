@@ -43,10 +43,10 @@ namespace ECD
         static float repeatAt;
         static bool haveManager, resumeAfterPhoto, failed;
 
-        public static void Frame(int buttons, int lx, int ly, int touching)
+        public static void Frame(int buttons, int lx, int ly, int rx, int ry, int touching)
         {
             if (failed) return;
-            try { Run(buttons, lx, ly, touching != 0); }
+            try { Run(buttons, lx, ly, rx, ry, touching != 0); }
             catch (Exception e)
             {
                 Native.Log("exception: " + e);
@@ -55,14 +55,14 @@ namespace ECD
         }
         static int errors; static bool hooked;
 
-        static void Run(int buttons, int lx, int ly, bool touching)
+        static void Run(int buttons, int lx, int ly, int rx, int ry, bool touching)
         {
-            if (!hooked) { hooked = true; Tiles.Hook(); Repair.Hook(); }
+            if (!hooked) { hooked = true; Tiles.Hook(); Repair.Hook(); Look.Hook(); }
             int now = Application.loadedLevel;
             if (now != level)
             {
                 level = now; sinceLevel = 0;
-                Nav.Reset(); Page.Close(); Traffic.Reset(); Repair.Reset();
+                Nav.Reset(); Page.Close(); Traffic.Reset(); Repair.Reset(); Look.Reset();
                 resumeAfterPhoto = false;
             }
             sinceLevel++;
@@ -96,7 +96,7 @@ namespace ECD
             Native.SetMode(menu ? 1 : 0);
             if (resumeAfterPhoto) PhotoResume(m);
             KeepDistance(m, menu);
-            if (!menu) { Nav.Hide(); Overlay.Tick(); return; }
+            if (!menu) { Look.Frame(m, rx, ry); Nav.Hide(); Overlay.Tick(); return; }
             if (touching) Nav.Hide();
 
             if (Nav.Palette(lx, ly)) lx = ly = 128;
@@ -894,6 +894,7 @@ namespace ECD
             Row(-440f, ref y, "RESET CAR", CIRCLE, -1);
             Row(-440f, ref y, "LIGHTS", DPAD_UP, -1);
             Row(-440f, ref y, "HORN", DPAD_DOWN, -1);
+            Row(-440f, ref y, "LOOK AROUND (RIGHT STICK)", STICK, -1);
             Row(-440f, ref y, "CHANGE CAMERA", SELECT, -1);
             Row(-440f, ref y, "SHOW / HIDE BUTTONS (HOLD)", SELECT, -1);
 

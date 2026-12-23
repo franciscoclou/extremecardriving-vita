@@ -11,7 +11,7 @@ void ecd_mod_bind(void *(*sym)(const char *name));
 /* Load the DLL; call once Assembly-CSharp is loaded and IL-patched. */
 void ecd_mod_load(void);
 /* Before each nativeRender. Returns ECD_MOD_* bits. */
-int ecd_mod_frame(uint32_t buttons, int lx, int ly, int touching);
+int ecd_mod_frame(uint32_t buttons, int lx, int ly, int rx, int ry, int touching);
 int ecd_mod_mode(void);
 
 #endif
