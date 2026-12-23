@@ -844,3 +844,27 @@ Player loop phases (0x2a05e0), call sites: 0x2a09ec FixedUpdate scripts,
 0x2a0b54 physics (0x160b5c; simulate at 0x161f3c, trigger/contact reports
 0x162234), 0x2a0de4 Update, 0x2a1018 LateUpdate, 0x2a13b8 render
 (0x2a02dc; per camera cull 0xee11c, draw 0xef7e4 -> forward loop 0xe41f0).
+
+## Car repair and unlocking (Assembly-CSharp 4.17.6)
+
+The wrench calls `GameLogic.Repair` -> `CarDamage.DoBounce`, which sets
+`m_doBounce`; `CarDamage.Update` then calls `Repair(unscaledDeltaTime)` every
+frame until each vertex is within `bounceThreshold` of `m_meshData[].permaVerts`
+(~2 s). It read, moved and wrote every vertex of every part and ran
+`RecalculateNormals` on each: 35-40 ms a frame, 42 fps. `mod/Repair.cs` takes
+its place (Native.Detour on `CarDamage.Repair`):
+
+- each part is read once and only its dented vertices move (354 of 9412 in a
+  normal crash); parts take turns, so there is about one mesh upload a frame;
+- normals blend from the dented to the repaired ones, which are computed while
+  the level loads. A hit during the repair makes it read the meshes again;
+- the collision meshes the car came with are kept and put back. The game
+  built and cooked new ones, and never freed the old.
+
+On the Vita: 2.2 ms a frame, 59.9 fps over the repair, same duration.
+
+A car is unlocked by one flag, `SettingsManager` `"keyCar" + id + "keyCarBought"`
+(`InfoCar.isBought`), whatever it asks for: distance, collectables, challenge,
+daily reward, credits or pack. `Manager.carsInfoPrefabs` lists the 26 cars, the
+first always unlocked. The main menu's UNLOCK ALL CARS tile (`Mod.UnlockAll`)
+sets it for all of them, and is not shown once they are.

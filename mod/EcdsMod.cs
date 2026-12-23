@@ -55,12 +55,12 @@ namespace ECD
 
         static void Run(int buttons, int lx, int ly, bool touching)
         {
-            if (!hooked) { hooked = true; Tiles.Hook(); }
+            if (!hooked) { hooked = true; Tiles.Hook(); Repair.Hook(); }
             int now = Application.loadedLevel;
             if (now != level)
             {
                 level = now; sinceLevel = 0;
-                Nav.Reset(); Page.Close(); Traffic.Reset();
+                Nav.Reset(); Page.Close(); Traffic.Reset(); Repair.Reset();
                 resumeAfterPhoto = false;
             }
             sinceLevel++;
@@ -76,6 +76,7 @@ namespace ECD
 
             Manager m = MySingleton<Manager>.Instance;
             if (m.gameMode == Manager.GameMode.Traffic) Traffic.Install();
+            if (m.gameLogic != null) Repair.Watch(m.gameLogic.currentCar);
             bool menu = level > 0 && !Driving(m);
             int down = buttons & ~prev;
             prev = buttons;
@@ -185,6 +186,37 @@ namespace ECD
             g.Resume();
         }
 
+        // ---- UNLOCK ALL CARS: distance, collectables, challenges, daily
+        // reward and packs all end in the same flag per car
+
+        public static bool AllUnlocked()
+        {
+            foreach (InfoCar i in MySingleton<Manager>.Instance.carsInfoPrefabs) if (!i.isBought) return false;
+            return true;
+        }
+
+        public static void UnlockAll(GameObject go)
+        {
+            Manager m = MySingleton<Manager>.Instance;
+            int n = 0;
+            foreach (InfoCar i in m.carsInfoPrefabs) if (!i.isBought) { i.isBought = true; n++; }
+            PlayerPrefs.Save();
+            Native.Log("unlocked " + n + " of " + m.carsInfoPrefabs.Length + " cars");
+            Overlay.Toast("ALL CARS UNLOCKED");
+            go.SetActive(false);
+            GUIMenuLogic g = m.guiMenuLogic;
+            if (g == null) return;
+            // the daily reward's car was a black shape
+            foreach (Transform t in g.CarsGrid.transform) t.GetComponent<UISprite>().color = Color.white;
+            g.RefreshCarsButtons();
+            if (g.currentCar != null)
+            {
+                g.currentCar.SetActive(true);
+                g.UpdateUnlocksGUI(g.currentCar.GetComponent<InfoCar>());
+            }
+            NGUITools.SetActive(g.spNewCarUnlocked.gameObject, g.LookForNewUnlockedCar());
+        }
+
         public static void OpenPage(GameObject go) { Page.Open(); }
         public static void OpenGithub(GameObject go) { Native.OpenUrl(URL); }
     }
@@ -219,6 +251,8 @@ namespace ECD
                 else continue;
                 b.function = GUIMenuButton.MenuButtonFunction.None;
             }
+            GUIMenuLogic menu = MySingleton<Manager>.Instance.guiMenuLogic;
+            if (menu != null && menu.rateButton != null) Unlock(menu);
             foreach (Obj o in Resources.FindObjectsOfTypeAll(typeof(GUIGameButton)))
             {
                 GUIGameButton b = (GUIGameButton)o;
@@ -234,6 +268,32 @@ namespace ECD
                 CrossPromoPauseNEW p = (CrossPromoPauseNEW)o;
                 if (p.elements != null && p.elements.Length > 0 && p.elements[0] != null) Banner(p.elements[0].gameObject);
             }
+        }
+
+        // One more tile in the main menu's free place, left of RESTORE
+        // PURCHASES: a copy of CONTROLS. Gone once every car is unlocked.
+        static void Unlock(GUIMenuLogic menu)
+        {
+            Transform from = menu.rateButton.transform, old = from.parent.FindChild("ECDS unlock");
+            if (old != null || Mod.AllUnlocked()) return;
+            GameObject go = (GameObject)Obj.Instantiate(menu.rateButton);
+            go.name = "ECDS unlock";
+            go.transform.parent = from.parent;
+            go.transform.localScale = from.localScale; go.transform.localRotation = from.localRotation;
+            UIRect r = go.GetComponent<UIRect>();
+            if (r != null) r.SetAnchor((Transform)null);
+            Vector3 at = from.position; at.y = menu.restorePurchases.transform.position.y;
+            go.transform.position = at;
+            Transform icon = Find(go.transform, "ECDS icon");
+            icon.GetComponent<UITexture>().uvRect = Overlay.Cell(Overlay.UNLOCK);
+            Change(go.GetComponent<GUIMenuButton>(), "UNLOCK ALL CARS", Overlay.UNLOCK, Mod.UnlockAll);
+            go.SetActive(true);
+        }
+        static Transform Find(Transform t, string name)
+        {
+            if (t.name == name) return t;
+            foreach (Transform c in t) { Transform f = Find(c, name); if (f != null) return f; }
+            return null;
         }
 
         // The pause menu's MORE FREE GAMES banner sets its picture and link
@@ -731,7 +791,7 @@ namespace ECD
                 return atlas;
             }
         }
-        public const int GITHUB = 13, PAD = 14;
+        public const int GITHUB = 13, PAD = 14, UNLOCK = 15;
         // cells of mod/atlas.png (scripts/make_mod_atlas.py), 8 x 2
         public static Rect Cell(int i) { return new Rect((i % 8) / 8f, 0.5f - (i / 8) * 0.5f, 1f / 8f, 0.5f); }
     }

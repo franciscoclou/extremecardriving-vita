@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Draw mod/atlas.png: the button symbols of the CONTROLS page and the
-GitHub mark, 8 x 2 cells of 64 pixels. White on transparent, tinted in game.
+"""Draw mod/atlas.png: the button symbols of the CONTROLS page, the
+GitHub mark and the padlock, 8 x 2 cells of 64 pixels. White on transparent, tinted in game.
 
     python3 -I scripts/make_mod_atlas.py
 
@@ -109,8 +109,17 @@ def github():
     return im
 
 
+def unlock():
+    im, d = cell()
+    d.arc(px(30, 5, 56, 35), 180, 360, fill=255, width=6 * S)          # open shackle
+    d.rectangle(px(30, 19, 36, 32), fill=255); d.rectangle(px(50, 19, 56, 26), fill=255)
+    d.rounded_rectangle(px(8, 30, 42, 58), radius=4 * S, fill=255)
+    d.ellipse(px(21, 38, 29, 46), fill=0); d.rectangle(px(23, 43, 27, 52), fill=0)
+    return im
+
+
 cells = [face("x"), face("o"), face("s"), face("t"), pill("L", 26), pill("R", 26), stick(), pill("SELECT", 11, 20),
-         dpad("lr"), dpad("u"), dpad("d"), pill("START", 13, 20), dpad("udlr"), github(), pad()]
+         dpad("lr"), dpad("u"), dpad("d"), pill("START", 13, 20), dpad("udlr"), github(), pad(), unlock()]
 out = Image.new("L", (512, 128), 0)
 for i, im in enumerate(cells):
     out.paste(im.resize((64, 64), Image.LANCZOS), (64 * (i % 8), 64 * (i // 8)))
