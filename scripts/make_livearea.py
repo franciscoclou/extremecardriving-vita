@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Make the VPK's sce_sys artwork from the APK's own art.
+"""Make the VPK's sce_sys artwork.
 
     python3 -I scripts/make_livearea.py
 
-icon0.png from res/drawable-xxxhdpi-v4/app_icon.png; bg.png and
-startup.png cut from Unity's splash (assets/bin/Data/splash.png).
+icon0.png from the APK's res/drawable-xxxhdpi-v4/app_icon.png; bg.png and
+startup.png (the gate) from the port's own poster, art/livearea.png.
 All three are written as 8-bit palette PNGs, the only kind the Vita's
 installer accepts (see check_sce_sys.py).
 """
@@ -37,6 +37,6 @@ bg = Image.new("RGBA", icon.size, (0, 0, 0, 255))
 bg.alpha_composite(icon)
 save_palette(bg.resize((128, 128), Image.LANCZOS), os.path.join(OUT, "icon0.png"))
 
-splash = Image.open(os.path.join(APK, "assets/bin/Data/splash.png")).convert("RGB")
-save_palette(cover(splash, 840, 500), os.path.join(OUT, "livearea/contents/bg.png"))
-save_palette(cover(splash, 280, 158), os.path.join(OUT, "livearea/contents/startup.png"))
+poster = Image.open(os.path.join(ROOT, "art/livearea.png")).convert("RGB")
+save_palette(cover(poster, 840, 500), os.path.join(OUT, "livearea/contents/bg.png"))
+save_palette(cover(poster, 280, 158), os.path.join(OUT, "livearea/contents/startup.png"))
