@@ -83,7 +83,7 @@ enum { MODE_WHEEL = 0, MODE_TILT = 1, MODE_ARROWS = 2 };
 static const int k_hidden[] = {
     12, /* NextCamera */ 13, /* ResetCar */ 14, /* Gas */ 15, /* Brake */
     16, /* Handbrake */ 22, /* DirLeft */ 23, /* DirRight */
-    63, /* PlayHorn */ 64, /* SwitchCarLights */
+    93, /* PlayHorn */ 94, /* SwitchCarLights */
 };
 #define HIDE_HOLD_US 600000u
 #define HIDE_FILE "ux0:data/ecds/hud_hidden"

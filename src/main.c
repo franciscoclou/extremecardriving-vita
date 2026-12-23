@@ -34,6 +34,7 @@
 #include "mono_smoke.h"
 #include "patches.h"
 #include "game/jitwarm.h"
+#include "game/mod.h"
 #include "jni/store.h"
 #include "platform/log.h"
 #include "platform/platform.h"
@@ -223,7 +224,7 @@ static void run_unity(void)
         }
         {
             static int il_done;
-            if (!il_done) il_done = ecd_ilpatch_apply();
+            if (!il_done && (il_done = ecd_ilpatch_apply())) ecd_mod_load();
         }
         if (frame == 2) ecd_obb_rcache_save();   /* start-up's scattered OBB reads are over */
         if (frame == 0) {
@@ -527,6 +528,7 @@ int main(void)
             mono_gc_vita_bind_libmono(&s_mods[0]);
             ecd_pad_bind(libmono_sym);
             ecd_ilpatch_bind(libmono_sym);
+            ecd_mod_bind(libmono_sym);
             ecd_mono_tune_bind(libmono_sym);
             if (ecd_jitwarm_bind(&s_mods[0], libmono_sym) < 0)
                 fatal("libmono.so does not match version 4.17.6.\n\n"

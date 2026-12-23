@@ -19,6 +19,7 @@
  * drains them all within the frame.
  */
 #include "android/input.h"
+#include "game/mod.h"
 #include "game/pad.h"
 #include "platform/log.h"
 
@@ -70,6 +71,16 @@ static int s_nfingers;
 static int64_t s_down_ns;
 static uint32_t s_buttons;
 
+/* Synthetic input for menu navigation */
+#define TAP_ID 1000               /* a touch id the panel never reports */
+#define TAP_FRAMES 4
+static int s_tap_x, s_tap_y, s_tap_left;
+static int s_back;                /* 2: press next poll, 1: release */
+static int s_touching;            /* real fingers on the panel */
+
+void ecd_input_tap(int x, int y) { s_tap_x = x; s_tap_y = y; s_tap_left = TAP_FRAMES; }
+void ecd_input_back(void) { s_back = 2; }
+
 static int64_t now_ns(void) { return (int64_t)sceKernelGetProcessTimeWide() * 1000; }
 
 static ecd_event *new_event(void)
@@ -116,13 +127,23 @@ static void poll_touch(void)
 
     if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &t, 1) < 1) return;
     if (t.reportNum > MAX_PTRS) t.reportNum = MAX_PTRS;
+    s_touching = t.reportNum > 0;
+    if (ecd_mod_mode() & ECD_MOD_MODAL) t.reportNum = 0;
+    int ids[MAX_PTRS];
+    for (unsigned r = 0; r < t.reportNum; r++) ids[r] = t.report[r].id;
+    if (s_tap_left > 0 && --s_tap_left > 0 && t.reportNum < MAX_PTRS) {
+        ids[t.reportNum] = TAP_ID;
+        t.report[t.reportNum].x = (SceInt16)(s_tap_x * 2);
+        t.report[t.reportNum].y = (SceInt16)(s_tap_y * 2);
+        t.reportNum++;
+    }
 
     /* new fingers and moves (front panel is 1920x1088, the screen 960x544) */
     for (unsigned r = 0; r < t.reportNum; r++) {
         float x = t.report[r].x * 0.5f, y = t.report[r].y * 0.5f;
         int i;
         for (i = 0; i < s_nfingers; i++)
-            if (s_fingers[i].vita_id == t.report[r].id) break;
+            if (s_fingers[i].vita_id == ids[r]) break;
         if (i < s_nfingers) {
             seen[i] = 1;
             if (s_fingers[i].x != x || s_fingers[i].y != y) {
@@ -134,7 +155,7 @@ static void poll_touch(void)
         }
         if (s_nfingers == MAX_PTRS) continue;
         i = s_nfingers;
-        s_fingers[i].vita_id = t.report[r].id;
+        s_fingers[i].vita_id = ids[r];
         s_fingers[i].pid = free_pid();
         s_fingers[i].x = x;
         s_fingers[i].y = y;
@@ -165,6 +186,18 @@ static const struct { uint32_t btn; int32_t key; int32_t source; const char *nam
     { SCE_CTRL_START,    4,   AINPUT_SOURCE_GAMEPAD, "BACK (Start)" },
 };
 
+static void key_event(int32_t keycode, int32_t source, int down)
+{
+    ecd_event *e = new_event();
+    if (!e) return;
+    e->type = AINPUT_EVENT_TYPE_KEY;
+    e->source = source;
+    e->device = PAD_DEVICE;
+    e->keycode = keycode;
+    e->action = down ? 0 : 1;                              /* KEY_DOWN / KEY_UP */
+    e->down_ns = e->time_ns;
+}
+
 static void poll_buttons(void)
 {
     SceCtrlData c;
@@ -173,17 +206,28 @@ static void poll_buttons(void)
     if (sceCtrlPeekBufferPositive(0, &c, 1) < 1) return;
     changed = c.buttons ^ s_buttons;
     for (unsigned i = 0; i < sizeof(k_keys) / sizeof(k_keys[0]); i++) {
+        int down = (c.buttons & k_keys[i].btn) != 0;
         if (!(changed & k_keys[i].btn)) continue;
-        ecd_event *e = new_event();
-        if (!e) break;
-        e->type = AINPUT_EVENT_TYPE_KEY;
-        e->source = k_keys[i].source;
-        e->device = PAD_DEVICE;
-        e->keycode = k_keys[i].key;
-        e->action = (c.buttons & k_keys[i].btn) ? 0 : 1;   /* KEY_DOWN / KEY_UP */
-        e->down_ns = e->time_ns;
+        if (down && (ecd_mod_mode() & ECD_MOD_MODAL)) continue;
+        key_event(k_keys[i].key, k_keys[i].source, down);
     }
+    if (s_back > 0) key_event(4, AINPUT_SOURCE_GAMEPAD, s_back-- == 2);
     s_buttons = c.buttons;
+
+    /* In a menu the buttons move the selection (the add-on) and must not
+     * drive; what is still held when the menu closes only counts again
+     * after it has been let go. */
+    {
+        static uint32_t held;
+        if (ecd_mod_frame(c.buttons, c.lx, c.ly, s_touching)) {
+            held = c.buttons;
+            c.buttons = 0;
+            c.lx = c.ly = 128;
+        } else {
+            held &= c.buttons;
+            c.buttons &= ~held;
+        }
+    }
     ecd_pad_frame(&c);
 }
 

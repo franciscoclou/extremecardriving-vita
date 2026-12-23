@@ -40,6 +40,7 @@ scripts/parsedump.sh
 scripts/rea.sh
 scripts/setup.sh
 scripts/vita_push.sh
+scripts/vita_ui.py
 
 # --- local overrides ---
 scripts/env.local.sh

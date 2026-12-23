@@ -72,6 +72,11 @@ list(APPEND ECD_SOURCES ${FALSOJNI_SOURCES})
 include_directories(${CMAKE_SOURCE_DIR}/third_party/falso_jni)
 add_compile_definitions(FALSOJNI_DEBUGLEVEL=2)
 
+# The C# add-on is embedded in src/game/mod_blob.S.
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/game/mod_blob.S PROPERTIES
+  COMPILE_OPTIONS "-I${CMAKE_SOURCE_DIR}"
+  OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/mod/ecds_mod.dll)
+
 add_executable(${PROJECT_NAME} ${ECD_SOURCES})
 
 # vitaGL ships a C++ shader translator, so the final link goes through the
@@ -105,6 +110,7 @@ target_link_libraries(${PROJECT_NAME}
   SceNet_stub
   SceNetCtl_stub
   SceIme_stub
+  ScePhotoExport_stub_weak
   SceVshBridge_stub
 )
 
