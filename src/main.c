@@ -29,6 +29,7 @@
 #include "platform/audio.h"
 #include "android/mono_gc_vita.h"
 #include "android/bionic_pthread.h"
+#include "jni/prefs.h"
 #include "jni/unity_jni.h"
 #include "loader/so_util.h"
 #include "mono_smoke.h"
@@ -201,6 +202,11 @@ static void run_unity(void)
         if (frame < 5) LOGI("nativeRender #%u", frame);
         ecd_store_pump();                 /* shop replies, as Java would send them */
         r = render(env, player);
+        if (!r && frame > 10) {           /* Application.Quit: Java calls finish() */
+            LOGI("nativeRender #%u -> 0: the game quits", frame);
+            ecd_prefs_flush();
+            sceKernelExitProcess(0);
+        }
         ecd_jitwarm_frame(frame);
         mono_gc_vita_frame();
 #ifndef ECD_RELEASE

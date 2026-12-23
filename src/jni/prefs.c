@@ -143,6 +143,11 @@ static void load(ecd_prefs *p)
 
     file_path(p, path, sizeof(path), "");
     f = fopen(path, "rb");
+    if (!f) {                 /* stopped between removing the old file and renaming the new one */
+        file_path(p, path, sizeof(path), ".tmp");
+        f = fopen(path, "rb");
+        if (f) LOGW("prefs: %s recovered", path);
+    }
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
         size_t len = strlen(line);
@@ -269,7 +274,7 @@ void ecd_prefs_clear(ecd_prefs *p)
 
 static pthread_cond_t s_wake = PTHREAD_COND_INITIALIZER;
 static pthread_t s_writer;
-static int s_writer_started;
+static int s_writer_started, s_writing;
 
 /* Writes one file's text: <name>.txt.tmp, then rename over <name>.txt. */
 static void write_file(const ecd_prefs *p, const char *text, size_t len)
@@ -309,10 +314,12 @@ static void *writer_main(void *arg)
         char *text = p->pending;
         size_t len = p->pending_len;
         p->pending = NULL;
+        s_writing = 1;
         pthread_mutex_unlock(&s_lock);
         write_file(p, text, len);   /* p's name never changes */
         free(text);
         pthread_mutex_lock(&s_lock);
+        s_writing = 0;
     }
     return NULL;
 }
@@ -354,4 +361,17 @@ void ecd_prefs_commit(ecd_prefs *p)
     }
     p->dirty = 0;
     pthread_mutex_unlock(&s_lock);
+}
+
+void ecd_prefs_flush(void)
+{
+    for (int i = 0; i < 200; i++) {
+        pthread_mutex_lock(&s_lock);
+        int busy = s_writing;
+        for (ecd_prefs *p = s_all; p; p = p->next) busy |= p->pending != NULL;
+        pthread_mutex_unlock(&s_lock);
+        if (!busy) return;
+        sceKernelDelayThread(10 * 1000);
+    }
+    LOGW("prefs: still writing after 2 s");
 }

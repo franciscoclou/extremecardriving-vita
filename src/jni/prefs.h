@@ -31,5 +31,7 @@ void ecd_prefs_clear(ecd_prefs *p);
 
 /* Write the file if anything changed since the last save. */
 void ecd_prefs_commit(ecd_prefs *p);
+/* Wait (2 s at most) until what was committed is on the card. */
+void ecd_prefs_flush(void);
 
 #endif
