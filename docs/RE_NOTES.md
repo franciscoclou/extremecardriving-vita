@@ -814,6 +814,10 @@ start of the first; `this` becomes the first argument.
 - GUIMenuLogic.ShowRate (rating prompt after EXIT, NO) and
   HideRemoveRateButtinIfRated (hides that tile) are replaced by nothing.
 - Application.Quit makes nativeRender return 0; main.c then exits.
+- Two reset buttons: GUIGameLogic.btResetCar (Reset: 3 m up, upright) and
+  GUIChallangeMode.btResetCar (RespawnLastCheckpoint: last checkpoint, or the
+  start line). OnCircuitEntered swaps them for the challenge keys Trial and
+  Crashable, not Radar. Circle does what the active one does (Mod.ResetCar).
 - The present on the HUD (a reward is waiting) is GUIGameLogic
   .btTaskCompleteHUD, shown by UpdateTasksSprites; replaced so that only the
   pause menu's (btTaskCompletePause) appears.

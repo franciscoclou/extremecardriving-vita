@@ -34,7 +34,7 @@ own copy of the APK, and nothing here runs without it.
 | R / Cross | Gas | Cross selects |
 | L / Square | Brake and reverse | |
 | Triangle | Handbrake | |
-| Circle | Reset the car | Back |
+| Circle | Reset the car (in time trials, back to the last checkpoint) | Back |
 | D-pad up | Lights | |
 | D-pad down | Horn | |
 | Select | Next camera | |

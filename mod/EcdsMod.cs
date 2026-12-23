@@ -96,7 +96,7 @@ namespace ECD
             Native.SetMode(menu ? 1 : 0);
             if (resumeAfterPhoto) PhotoResume(m);
             KeepDistance(m, menu);
-            if (!menu) { Look.Frame(m, rx, ry); Nav.Hide(); Overlay.Tick(); return; }
+            if (!menu) { if ((down & CIRCLE) != 0) ResetCar(m); Look.Frame(m, rx, ry); Nav.Hide(); Overlay.Tick(); return; }
             if (touching) Nav.Hide();
 
             if (Nav.Palette(lx, ly)) lx = ly = 128;
@@ -156,6 +156,16 @@ namespace ECD
             GUIChallangeMode c = m.guiChallangeModeLogic;
             if (c != null && (Up(c.pnPreview) || Up(c.pnFinish))) return false;
             return true;
+        }
+
+        // Circle while driving: the reset button the HUD shows. In time trials
+        // and crash challenges the game swaps the usual one for another that
+        // goes back to the last checkpoint (GUIChallangeMode.OnCircuitEntered).
+        static void ResetCar(Manager m)
+        {
+            GUIChallangeMode c = m.guiChallangeModeLogic;
+            if (c != null && c.btResetCar != null && c.btResetCar.gameObject.activeSelf) m.guiGameLogic.RespawnLastCheckpoint();
+            else m.guiGameLogic.Reset();
         }
 
         // ---- photo mode: SUBMIT saves the picture and goes back to driving

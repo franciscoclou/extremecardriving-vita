@@ -19,9 +19,9 @@
  *
  * Mapping: left stick / D-pad left-right steer (analog on the stick),
  * R or Cross gas, L or Square brake/reverse (L1/R1 bits too: PSTV pads),
- * Triangle handbrake, Circle reset the car (GameLogic.Reset, the HUD's
- * reset button), Select (short press) next camera, D-pad up lights,
- * D-pad down horn. Start is Android BACK (input.c).
+ * Triangle handbrake, Select (short press) next camera, D-pad up lights,
+ * D-pad down horn. Start is Android BACK (input.c), Circle resets the car
+ * (mod/EcdsMod.cs, ResetCar).
  *
  * Holding Select (HIDE_HOLD_US) hides or shows the on-screen driving
  * controls: GUIGameLogic.arrows, .steeringWheel and .btLights, and every active
@@ -102,7 +102,7 @@ typedef struct {
 static int s_ready;          /* -1: gave up, 0: not bound yet, 1: classes found */
 static void *s_find, *s_find_all;
 static void *s_field[F_COUNT];
-static void *s_next_camera, *s_switch_lights, *s_play_horn, *s_reset;
+static void *s_next_camera, *s_switch_lights, *s_play_horn;
 static void *s_controls;                             /* Manager.controls */
 static void *s_steer;                                /* GameLogic.steer */
 static void *s_w_angle, *s_w_max, *s_w_pressed, *s_w_reset, *s_w_rotate; /* CarSteeringWheel */
@@ -183,7 +183,6 @@ static int bind_classes(void)
     s_next_camera = M.method_from_name(gl, "NextCamera", 0);
     s_switch_lights = M.method_from_name(gl, "SwitchCarLights", 0);
     s_play_horn = M.method_from_name(gl, "PlayHorn", 1);
-    s_reset = M.method_from_name(gl, "Reset", 0);
     s_steer = M.field_from_name(gl, "steer");
     s_gl.type = type_of(gl);
 
@@ -221,8 +220,8 @@ static int bind_classes(void)
     s_door_type = type_of(door);
 
     s_ready = 1;
-    LOGI("PAD: bound GameLogic (camera %p, lights %p, horn %p, reset %p); controls %p, "
-         "wheel %p/%p, hiding %p/%p/%p", s_next_camera, s_switch_lights, s_play_horn, s_reset,
+    LOGI("PAD: bound GameLogic (camera %p, lights %p, horn %p); controls %p, "
+         "wheel %p/%p, hiding %p/%p/%p", s_next_camera, s_switch_lights, s_play_horn,
          s_controls, s_w_angle, s_w_rotate, s_gui_arrows, s_btn_function, s_set_active);
     return 1;
 }
@@ -423,7 +422,7 @@ void ecd_pad_frame(const SceCtrlData *c)
 
     for (int i = 0; i < F_COUNT; i++) active |= v[i] != 0.0f || s_last[i] != 0.0f;
     active |= steer != 0.0f || s_last_steer != 0.0f;
-    active |= camera | toggled | ((pressed | released) & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_CIRCLE));
+    active |= camera | toggled | ((pressed | released) & (SCE_CTRL_UP | SCE_CTRL_DOWN));
     s_prev_buttons = b;
     if (steer == 0.0f) ecd_sensor_override_x(0, 0.0f);
     if (!bind_classes()) return;
@@ -461,7 +460,6 @@ void ecd_pad_frame(const SceCtrlData *c)
         else if (mode == MODE_TILT) ecd_sensor_override_x(steer != 0.0f, steer / 1.3f);
         s_last_steer = steer;
     }
-    if (pressed & SCE_CTRL_CIRCLE) call(s_reset, gl, NULL, "Reset");
     if (camera) call(s_next_camera, gl, NULL, "NextCamera");
     if (pressed & SCE_CTRL_UP) call(s_switch_lights, gl, NULL, "SwitchCarLights");
     if ((pressed | released) & SCE_CTRL_DOWN) {
