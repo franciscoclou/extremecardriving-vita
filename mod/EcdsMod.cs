@@ -95,6 +95,7 @@ namespace ECD
             if (!menu) { Nav.Hide(); Overlay.Tick(); return; }
             if (touching) Nav.Hide();
 
+            if (Nav.Palette(lx, ly)) lx = ly = 128;
             int dir = Direction(buttons, lx, ly);
             if (dir != 0) Nav.Move(dir);
             if ((down & CROSS) != 0) Nav.Press();
@@ -155,9 +156,10 @@ namespace ECD
 
         // ---- photo mode: SUBMIT saves the picture and goes back to driving
 
-        public static void PhotoSubmit(GameObject go)
+        // Runs in place of GUIFacebookScreenshotMode.SubmitScreenshot, which
+        // the buttons of the city and of the workshop both call.
+        public static void PhotoSubmit(GUIFacebookScreenshotMode gui)
         {
-            GUIFacebookScreenshotMode gui = GUIFacebookScreenshotMode.Instance();
             FieldInfo f = typeof(FacebookScreenshotMode).GetField("_screenshot", BindingFlags.Instance | BindingFlags.NonPublic);
             Texture2D shot = f.GetValue(gui.facebookScreenshot) as Texture2D;
             int rc = -1;
@@ -165,9 +167,11 @@ namespace ECD
             Overlay.Toast(rc == 0 ? "PHOTO SAVED" : "THE PHOTO COULD NOT BE SAVED");
             // what the game's own way out of photo mode does (CancelScreenshot)
             Manager m = MySingleton<Manager>.Instance;
-            NGUITools.SetActive(m.guiCurrentLogic.pnAchievements, false);
+            if (m.guiCurrentLogic != null && m.guiCurrentLogic.pnAchievements != null)
+                NGUITools.SetActive(m.guiCurrentLogic.pnAchievements, false);
             gui.CancelScreenshot();
-            if (m.gameLogic.checkPointPrefab) m.gameLogic.checkPointPrefab.SetActive(true);
+            if (m.guiGameLogic == null) return;          // workshop: back to its own menu
+            if (m.gameLogic != null && m.gameLogic.checkPointPrefab) m.gameLogic.checkPointPrefab.SetActive(true);
             resumeAfterPhoto = true;
         }
 
@@ -197,6 +201,8 @@ namespace ECD
             IntPtr nothing = typeof(Tiles).GetMethod("Nothing", f).MethodHandle.Value;
             foreach (string s in new string[] { "ShowRate", "HideRemoveRateButtinIfRated" })
                 if (Native.Detour(typeof(GUIMenuLogic).GetMethod(s, f).MethodHandle.Value, nothing) != 0) Native.Log("no hook for " + s);
+            if (Native.Detour(typeof(GUIFacebookScreenshotMode).GetMethod("SubmitScreenshot", f).MethodHandle.Value,
+                              typeof(Mod).GetMethod("PhotoSubmit", f).MethodHandle.Value) != 0) Native.Log("no hook for SubmitScreenshot");
         }
         static void Nothing(GUIMenuLogic me) { }
 
@@ -217,8 +223,6 @@ namespace ECD
             {
                 GUIGameButton b = (GUIGameButton)o;
                 if (b.name == "btLeaderboards") Change(b, "CONTROLS", Overlay.PAD, Mod.OpenPage);
-                else if (b.function == GUIGameButton.GameButtonFunction.SubmitScreenshot)
-                    UIEventListener.Get(b.gameObject).onClick = Mod.PhotoSubmit;
                 else continue;
                 b.function = GUIGameButton.GameButtonFunction.None;
             }
@@ -522,8 +526,31 @@ namespace ECD
             Scan();
             Item cur = Current();
             if (!shown || cur == null) { Select(cur ?? Start()); return; }
+            if (cur.go.GetComponent<UIColorPicker>() != null) return;    // the stick picks
             Vector2 c = cur.r.center;
             Native.Tap((int)c.x, (int)(544f - c.y));
+        }
+
+        // The workshop's palette, while selected: the left stick moves its
+        // marker, as a finger would.
+        public static bool Palette(int lx, int ly)
+        {
+            if (!shown || sel == null) return false;
+            UIColorPicker p = sel.GetComponent<UIColorPicker>();
+            if (p == null) return false;
+            float x = (lx - 128) / 127f, y = (128 - ly) / 127f;
+            if (x * x + y * y < 0.06f) return true;
+            const BindingFlags f = BindingFlags.Instance | BindingFlags.NonPublic;
+            UISprite thumb = (UISprite)typeof(UIColorPicker).GetField("thumb", f).GetValue(p);
+            UITexture area = (UITexture)typeof(UIColorPicker).GetField("colorSpectrum", f).GetValue(p);
+            Vector2 half = (area.localSize - thumb.localSize) * 0.5f;
+            float step = area.localSize.x * 0.6f * Mathf.Min(Time.deltaTime, 0.05f);
+            Vector3 at = thumb.transform.localPosition;
+            at.x = Mathf.Clamp(at.x + x * step, -half.x, half.x);
+            at.y = Mathf.Clamp(at.y + y * step, -half.y, half.y);
+            thumb.transform.localPosition = at;
+            p.value = (Color)typeof(UIColorPicker).GetMethod("GetColor", f).Invoke(p, null);
+            return true;
         }
 
         // Follow the selected button (panels slide), and pick a new one when

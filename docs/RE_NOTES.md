@@ -805,8 +805,18 @@ start of the first; `this` becomes the first argument.
   BackToGame and RestartCircuit).
 - Photo mode's SUBMIT (SubmitScreenshot -> FacebookScreenshotMode
   .FeedScreenshot) waits for a Facebook login that never answers, with
-  every panel hidden. Ours exports the JPEG with scePhotoExportFromData and
-  leaves photo mode the way CancelScreenshot does.
+  every panel hidden. GUIFacebookScreenshotMode.SubmitScreenshot (city and
+  workshop both call it) is replaced: ours exports the JPEG with
+  scePhotoExportFromData and leaves photo mode the way CancelScreenshot does.
+- The driven distance is only written in StatsManager.OnDisable and
+  OnApplicationPause. The Vita announces neither the PS button nor being
+  closed, so the add-on calls SaveDataIntoPlayerPrefs every 10 s of driving.
+- GUIMenuLogic.ShowRate (rating prompt after EXIT, NO) and
+  HideRemoveRateButtinIfRated (hides that tile) are replaced by nothing.
+- Application.Quit makes nativeRender return 0; main.c then exits.
+- No videos in the game; the only text field was photo mode's message.
+- sceAppMgrLaunchAppByUri needs flags 0x20000 for a web address; the system
+  itself asks before closing the game.
 
 ## Traffic mode (measured on the Vita, 2026-12-23)
 
