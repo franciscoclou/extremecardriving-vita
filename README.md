@@ -38,7 +38,7 @@ own copy of the APK, and nothing here runs without it.
 | D-pad up | Lights | |
 | D-pad down | Horn | |
 | Select | Next camera | |
-| Select (hold) | Show or hide the on-screen buttons | |
+| Select (hold) | Show or hide the on-screen buttons (hidden at first) | |
 | Start | Pause | Continue |
 
 The CONTROLS tile in the main menu and the pause menu shows the same list:
@@ -47,6 +47,9 @@ The CONTROLS tile in the main menu and the pause menu shows the same list:
 
 The pause menu also has the game's own choice of steering: arrows, wheel or tilt.
 The left stick works in all three, and tilt uses the Vita's motion sensor.
+
+The on-screen driving buttons start hidden. To drive by touch, hold Select to show
+them. The game remembers your choice.
 
 ### The camera
 

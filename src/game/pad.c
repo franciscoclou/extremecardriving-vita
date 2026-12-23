@@ -30,7 +30,7 @@
  * (mod/EcdsMod.cs, ResetCar).
  *
  * Holding Select (HIDE_HOLD_US) hides or shows the on-screen driving
- * controls the pad covers. Here is only the choice, kept in
+ * controls the pad covers. They start hidden. Here is only the choice, kept in
  * ux0:data/ecds/hud_hidden; mod/Hud.cs does the hiding.
  */
 #include "game/pad.h"
@@ -107,7 +107,7 @@ static float s_last[F_COUNT], s_last_steer;
 static uint32_t s_prev_buttons;
 static uint64_t s_select_down;
 static int s_select_long;
-static int s_hide;                                   /* the player's choice */
+static int s_hide = 1;                               /* the player's choice; hidden until they say */
 #ifndef ECD_RELEASE
 static uint64_t s_combo_down;                        /* dev Workshop combo */
 #endif
