@@ -756,8 +756,8 @@ HUD (GUIGameLogic): `arrows` and `steeringWheel` are GameObjects that
 ReloadSettings switches per mode; `btLights` is a component; the pedals
 and the other HUD buttons are GUIGameButton components told apart by
 `function` (GameButtonFunction: NextCamera 12, ResetCar 13, Gas 14,
-Brake 15, Handbrake 16, DirLeft 22, DirRight 23, PlayHorn 63,
-SwitchCarLights 64). game/pad.c hides those with GameObject.SetActive.
+Brake 15, Handbrake 16, DirLeft 22, DirRight 23, PlayHorn 93,
+SwitchCarLights 94). game/pad.c hides those with GameObject.SetActive.
 
 Workshop ("Car Paint Workshop"): level 3, entered with
 WorkshopDoorLogic.GoToWorkshop -> GameLogic.GoToWorkshop ->
@@ -789,3 +789,48 @@ OutOfMemoryException in Skidmarks.LateUpdate and exit(1), with no dump.
 `mono_gc_collect(0)` once 12 MB were allocated since the last collection.
 Measured afterwards: heap steady at 16.9 MB through a Workshop round trip
 and 6 min of driving, one 58 ms GC frame about every 100 s.
+
+## The C# add-on (mod/, src/game/mod.c)
+
+`mod/*.cs` is compiled against the game's assemblies (scripts/build_mod.sh)
+to `mod/ecds_mod.dll`, embedded in the eboot and loaded with
+mono_image_open_from_data + mono_assembly_load_from. `ECD.Mod.Frame` runs
+once per frame before nativeRender. The game's own methods can be replaced
+by static ones of ours: `Native.Detour` takes two MonoMethods, compiles both
+(mono_compile_method) and writes `ldr pc, [pc, #-4]; <address>` over the
+start of the first; `this` becomes the first argument.
+
+- NGUI buttons use BoxCollider2D (UICamera event type UI_2D).
+- GameButtonFunction: PlayHorn 93, SwitchCarLights 94 (63 and 64 are
+  BackToGame and RestartCircuit).
+- Photo mode's SUBMIT (SubmitScreenshot -> FacebookScreenshotMode
+  .FeedScreenshot) waits for a Facebook login that never answers, with
+  every panel hidden. Ours exports the JPEG with scePhotoExportFromData and
+  leaves photo mode the way CancelScreenshot does.
+
+## Traffic mode (measured on the Vita, 2026-12-23)
+
+Cars: CarController (AI and wheels), AIContoller (pool of maxCars = 8, 7 on
+the road), InstantiateAICar (respawns on a ring of 80-110 m, 181
+TrafficWaypoint/SpawnCarParked points). TSTraffic* classes are unused.
+
+Before: ~43 fps driving, ~22.5 ms a frame. After: 52-59 fps with 7 cars.
+
+- CarController.Update 0.26 -> 0.04 ms a car, FixedUpdate 0.29 -> 0.08 ms a
+  car and step (mod/Traffic.cs): GetComponent on the same waypoints,
+  friction curves rewritten unchanged, rays with no car near, wheels of
+  cars out of sight.
+- The spawn points' trigger colliders (layer 15) were only for the
+  OverlapSphere in InstantiateAICar.UpdateTrafficInstantiate. PhysX tested
+  every car against them (~35 trigger pairs a step): 3.1 -> 2.1 ms of
+  physics a frame with them off.
+- libunity+0x10fff0 is the culling loop: every renderer (1469 in the city)
+  for every camera, 0x1eca8c (AABB against planes, scalar) then 0x11583c
+  (layer, distance). 1.6 ms a frame; src/game/cull.c does it with NEON.
+- Every enabled camera costs ~1 ms at full traffic even with nothing to
+  draw.
+
+Player loop phases (0x2a05e0), call sites: 0x2a09ec FixedUpdate scripts,
+0x2a0b54 physics (0x160b5c; simulate at 0x161f3c, trigger/contact reports
+0x162234), 0x2a0de4 Update, 0x2a1018 LateUpdate, 0x2a13b8 render
+(0x2a02dc; per camera cull 0xee11c, draw 0xef7e4 -> forward loop 0xe41f0).
