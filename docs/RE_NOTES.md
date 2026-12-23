@@ -817,7 +817,12 @@ start of the first; `this` becomes the first argument.
 - Two reset buttons: GUIGameLogic.btResetCar (Reset: 3 m up, upright) and
   GUIChallangeMode.btResetCar (RespawnLastCheckpoint: last checkpoint, or the
   start line). OnCircuitEntered swaps them for the challenge keys Trial and
-  Crashable, not Radar. Circle does what the active one does (Mod.ResetCar).
+  Crashable, not Radar. Circle does the same (Mod.ResetCar), whether or not
+  the buttons are hidden.
+- The game switches HUD buttons back on by itself (both resets and btLights
+  around a challenge, arrows and steeringWheel in ReloadSettings), so
+  mod/Hud.cs hides them again every frame. There is no HUD yet
+  (Manager.guiGameLogic null) on the loading screen.
 - The present on the HUD (a reward is waiting) is GUIGameLogic
   .btTaskCompleteHUD, shown by UpdateTasksSprites; replaced so that only the
   pause menu's (btTaskCompletePause) appears.

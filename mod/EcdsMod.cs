@@ -26,6 +26,8 @@ namespace ECD
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern void SetMode(int mode);
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern int SavePhoto(byte[] jpg);
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern void OpenUrl(string url);
+        // The player chose to hide the on-screen driving controls.
+        [MethodImpl(MethodImplOptions.InternalCall)] public static extern int HudHidden();
         // No shaders compiled yet: this start takes minutes.
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern int FirstStart();
         // Makes one compiled method jump to another (MonoMethod pointers).
@@ -62,7 +64,7 @@ namespace ECD
             if (now != level)
             {
                 level = now; sinceLevel = 0;
-                Nav.Reset(); Page.Close(); Traffic.Reset(); Repair.Reset(); Look.Reset();
+                Nav.Reset(); Page.Close(); Traffic.Reset(); Repair.Reset(); Look.Reset(); Hud.Reset();
                 resumeAfterPhoto = false;
             }
             sinceLevel++;
@@ -96,7 +98,7 @@ namespace ECD
             Native.SetMode(menu ? 1 : 0);
             if (resumeAfterPhoto) PhotoResume(m);
             KeepDistance(m, menu);
-            if (!menu) { if ((down & CIRCLE) != 0) ResetCar(m); Look.Frame(m, rx, ry); Nav.Hide(); Overlay.Tick(); return; }
+            if (!menu) { if ((down & CIRCLE) != 0) ResetCar(m); Hud.Tick(m); Look.Frame(m, rx, ry); Nav.Hide(); Overlay.Tick(); return; }
             if (touching) Nav.Hide();
 
             if (Nav.Palette(lx, ly)) lx = ly = 128;
@@ -158,13 +160,13 @@ namespace ECD
             return true;
         }
 
-        // Circle while driving: the reset button the HUD shows. In time trials
+        // Circle while driving: what the HUD's reset button would do. In time trials
         // and crash challenges the game swaps the usual one for another that
         // goes back to the last checkpoint (GUIChallangeMode.OnCircuitEntered).
         static void ResetCar(Manager m)
         {
-            GUIChallangeMode c = m.guiChallangeModeLogic;
-            if (c != null && c.btResetCar != null && c.btResetCar.gameObject.activeSelf) m.guiGameLogic.RespawnLastCheckpoint();
+            if (m.guiGameLogic == null || m.gameLogic == null) return;     // the loading screen
+            if (Hud.CheckpointReset(m)) m.guiGameLogic.RespawnLastCheckpoint();
             else m.guiGameLogic.Reset();
         }
 

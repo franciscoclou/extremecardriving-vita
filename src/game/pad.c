@@ -24,10 +24,8 @@
  * (mod/EcdsMod.cs, ResetCar).
  *
  * Holding Select (HIDE_HOLD_US) hides or shows the on-screen driving
- * controls: GUIGameLogic.arrows, .steeringWheel and .btLights, and every active
- * GUIGameButton whose function the pad covers (k_hidden). The choice is
- * kept in ux0:data/ecds/hud_hidden and applied again when the HUD comes
- * back (new scene, control setting changed).
+ * controls the pad covers. Here is only the choice, kept in
+ * ux0:data/ecds/hud_hidden; mod/Hud.cs does the hiding.
  */
 #include "game/pad.h"
 #include "android/gles.h"
@@ -52,8 +50,6 @@ typedef void  (*field_get_fn)(void *obj, void *field, void *value);
 typedef uint32_t (*gch_new_fn)(void *obj, int pinned);
 typedef void *(*gch_get_fn)(uint32_t h);
 typedef void  (*gch_free_fn)(uint32_t h);
-typedef char *(*array_addr_fn)(void *array, int size, uintptr_t idx);
-typedef void *(*unbox_fn)(void *obj);
 
 static struct {
     img_loaded_fn image_loaded;
@@ -69,8 +65,6 @@ static struct {
     gch_new_fn gchandle_new;
     gch_get_fn gchandle_get_target;
     gch_free_fn gchandle_free;
-    array_addr_fn array_addr_with_size;
-    unbox_fn object_unbox;
 } M;
 
 enum { F_GAS, F_BRAKES, F_HANDBRAKE, F_LEFT, F_RIGHT, F_COUNT };
@@ -78,16 +72,8 @@ static const char *const k_fields[F_COUNT] = { "gas", "brakes", "handbreak", "di
 
 enum { MODE_WHEEL = 0, MODE_TILT = 1, MODE_ARROWS = 2 };
 
-/* GameButtonFunction values of the HUD buttons hidden with the controls
- * (Assembly-CSharp 4.17.6). Pause, ABS/ESP/TC and repair stay. */
-static const int k_hidden[] = {
-    12, /* NextCamera */ 13, /* ResetCar */ 14, /* Gas */ 15, /* Brake */
-    16, /* Handbrake */ 22, /* DirLeft */ 23, /* DirRight */
-    93, /* PlayHorn */ 94, /* SwitchCarLights */
-};
 #define HIDE_HOLD_US 600000u
 #define HIDE_FILE "ux0:data/ecds/hud_hidden"
-#define MAX_HIDDEN 32
 
 /* A scene object found by type, looked up again at most once a second:
  * scenes come and go, and a destroyed one's managed object would take
@@ -100,28 +86,21 @@ typedef struct {
 } scene_obj;
 
 static int s_ready;          /* -1: gave up, 0: not bound yet, 1: classes found */
-static void *s_find, *s_find_all;
+static void *s_find;
 static void *s_field[F_COUNT];
 static void *s_next_camera, *s_switch_lights, *s_play_horn;
 static void *s_controls;                             /* Manager.controls */
 static void *s_steer;                                /* GameLogic.steer */
 static void *s_w_angle, *s_w_max, *s_w_pressed, *s_w_reset, *s_w_rotate; /* CarSteeringWheel */
-static void *s_gui_arrows, *s_gui_wheel, *s_gui_lights; /* GUIGameLogic */
-static void *s_btn_function;                         /* GUIGameButton.function */
-static void *s_get_go, *s_set_active, *s_active_self; /* Component / GameObject */
 static void *s_door_go;                              /* WorkshopDoorLogic.GoToWorkshop */
-static scene_obj s_gl = { "GameLogic", NULL, 0, 0, 0 }, s_mgr = { "Manager", NULL, 0, 0, 0 },
-                 s_gui = { "GUIGameLogic", NULL, 0, 0, 0 };
-static void *s_btn_type, *s_door_type;
+static scene_obj s_gl = { "GameLogic", NULL, 0, 0, 0 }, s_mgr = { "Manager", NULL, 0, 0, 0 };
+static void *s_door_type;
 static unsigned s_frame;
 static float s_last[F_COUNT], s_last_steer;
 static uint32_t s_prev_buttons;
 static uint64_t s_select_down;
 static int s_select_long;
 static int s_hide;                                   /* the player's choice */
-static uint32_t s_hidden[MAX_HIDDEN];                /* gchandles of what we hid */
-static int s_n_hidden;
-static uint32_t s_hidden_gui;                        /* GUIGameLogic they belong to */
 #ifndef ECD_RELEASE
 static uint64_t s_combo_down;                        /* dev Workshop combo */
 #endif
@@ -142,8 +121,6 @@ void ecd_pad_bind(void *(*sym)(const char *name))
     B(gchandle_new, "mono_gchandle_new");
     B(gchandle_get_target, "mono_gchandle_get_target");
     B(gchandle_free, "mono_gchandle_free");
-    B(array_addr_with_size, "mono_array_addr_with_size");
-    B(object_unbox, "mono_object_unbox");
 #undef B
     FILE *f = fopen(HIDE_FILE, "rb");
     if (f) { s_hide = fgetc(f) == '1'; fclose(f); }
@@ -160,7 +137,7 @@ static void *type_of(void *klass)
  * the rest switch their feature off when missing. */
 static int bind_classes(void)
 {
-    void *game, *engine, *obj_cls, *gl, *mgr, *wheel, *gui, *btn, *comp, *go, *door;
+    void *game, *engine, *obj_cls, *gl, *mgr, *wheel, *door;
 
     if (s_ready) return s_ready > 0;
     game = M.image_loaded("Assembly-CSharp");
@@ -170,7 +147,6 @@ static int bind_classes(void)
     gl = M.class_from_name(game, "", "GameLogic");
     obj_cls = M.class_from_name(engine, "UnityEngine", "Object");
     s_find = obj_cls ? M.method_from_name(obj_cls, "FindObjectOfType", 1) : NULL;
-    s_find_all = obj_cls ? M.method_from_name(obj_cls, "FindObjectsOfType", 1) : NULL;
     if (!gl || !s_find) {
         LOGW("PAD: GameLogic %p / Object.FindObjectOfType %p not found; pad driving off", gl, s_find);
         s_ready = -1;
@@ -199,30 +175,14 @@ static int bind_classes(void)
         s_w_rotate = M.method_from_name(wheel, "doSteeringWidgetRotation", 0);
     }
 
-    gui = M.class_from_name(game, "", "GUIGameLogic");
-    btn = M.class_from_name(game, "", "GUIGameButton");
-    comp = M.class_from_name(engine, "UnityEngine", "Component");
-    go = M.class_from_name(engine, "UnityEngine", "GameObject");
-    if (gui) {
-        s_gui_arrows = M.field_from_name(gui, "arrows");
-        s_gui_wheel = M.field_from_name(gui, "steeringWheel");
-        s_gui_lights = M.field_from_name(gui, "btLights");   /* a component */
-    }
-    s_gui.type = type_of(gui);
-    s_btn_type = type_of(btn);
-    s_btn_function = btn ? M.field_from_name(btn, "function") : NULL;
-    s_get_go = comp ? M.method_from_name(comp, "get_gameObject", 0) : NULL;
-    s_set_active = go ? M.method_from_name(go, "SetActive", 1) : NULL;
-    s_active_self = go ? M.method_from_name(go, "get_activeSelf", 0) : NULL;
-
     door = M.class_from_name(game, "", "WorkshopDoorLogic");
     s_door_go = door ? M.method_from_name(door, "GoToWorkshop", 0) : NULL;
     s_door_type = type_of(door);
 
     s_ready = 1;
     LOGI("PAD: bound GameLogic (camera %p, lights %p, horn %p); controls %p, "
-         "wheel %p/%p, hiding %p/%p/%p", s_next_camera, s_switch_lights, s_play_horn,
-         s_controls, s_w_angle, s_w_rotate, s_gui_arrows, s_btn_function, s_set_active);
+         "wheel %p/%p", s_next_camera, s_switch_lights, s_play_horn,
+         s_controls, s_w_angle, s_w_rotate);
     return 1;
 }
 
@@ -280,104 +240,14 @@ static void steer_wheel(void *gl, float steer)
     call(s_w_rotate, w, NULL, "CarSteeringWheel.doSteeringWidgetRotation");
 }
 
-static void *game_object(void *component)
-{
-    return component ? call(s_get_go, component, NULL, "Component.gameObject") : NULL;
-}
-
-static void set_active(void *go, int on)
-{
-    uint8_t b = (uint8_t)on;
-    void *args[1] = { &b };
-    if (go) call(s_set_active, go, args, "GameObject.SetActive");
-}
-
-static int is_active(void *go)
-{
-    void *r = go ? call(s_active_self, go, NULL, "GameObject.activeSelf") : NULL;
-    return r && *(uint8_t *)M.object_unbox(r);
-}
-
-static void remember_hidden(void *go)
-{
-    if (!go || s_n_hidden >= MAX_HIDDEN) return;
-    set_active(go, 0);
-    s_hidden[s_n_hidden++] = M.gchandle_new(go, 0);
-}
-
-static void show_hidden(void)
-{
-    for (int i = 0; i < s_n_hidden; i++) {
-        set_active(M.gchandle_get_target(s_hidden[i]), 1);
-        M.gchandle_free(s_hidden[i]);
-    }
-    s_n_hidden = 0;
-}
-
-static void hide_controls(void *gui)
-{
-    void *go = NULL, *args[1], *arr;
-
-    if (s_gui_arrows) { M.field_get_value(gui, s_gui_arrows, &go); if (is_active(go)) remember_hidden(go); }
-    go = NULL;
-    if (s_gui_wheel) { M.field_get_value(gui, s_gui_wheel, &go); if (is_active(go)) remember_hidden(go); }
-    go = NULL;
-    if (s_gui_lights) {
-        M.field_get_value(gui, s_gui_lights, &go);
-        go = game_object(go);
-        if (is_active(go)) remember_hidden(go);
-    }
-    if (!s_find_all || !s_btn_type || !s_btn_function) return;
-    args[0] = s_btn_type;
-    arr = call(s_find_all, NULL, args, "FindObjectsOfType(GUIGameButton)");
-    if (!arr) return;
-    uint32_t n = *(uint32_t *)((char *)arr + 12);  /* MonoArray.max_length (32-bit) */
-    for (uint32_t i = 0; i < n; i++) {
-        void *b = *(void **)M.array_addr_with_size(arr, sizeof(void *), i);
-        int32_t fn = -1;
-        if (!b) continue;
-        M.field_get_value(b, s_btn_function, &fn);
-        for (size_t k = 0; k < sizeof(k_hidden) / sizeof(k_hidden[0]); k++)
-            if (fn == k_hidden[k]) { remember_hidden(game_object(b)); break; }
-    }
-}
-
-/* Once a second while hiding: hide again what the game brought back (a
- * new HUD after a scene change, the arrows/wheel after a control change). */
-static void update_hiding(int toggled)
-{
-    void *gui, *go = NULL;
-    int stale = 0;
-
-    if (!s_set_active || !s_get_go) return;
-    if (!toggled && s_frame % 60) return;
-    if (!s_hide) {
-        if (toggled) show_hidden();
-        return;
-    }
-    if (!(gui = find(&s_gui))) return;
-    if (!s_hidden_gui || M.gchandle_get_target(s_hidden_gui) != gui) {
-        for (int i = 0; i < s_n_hidden; i++) M.gchandle_free(s_hidden[i]);
-        s_n_hidden = 0;
-        if (s_hidden_gui) M.gchandle_free(s_hidden_gui);
-        s_hidden_gui = M.gchandle_new(gui, 0);
-        stale = 1;
-    }
-    if (s_gui_arrows) { M.field_get_value(gui, s_gui_arrows, &go); stale |= is_active(go); }
-    go = NULL;
-    if (s_gui_wheel) { M.field_get_value(gui, s_gui_wheel, &go); stale |= is_active(go); }
-    if (stale || toggled) {
-        hide_controls(gui);
-        LOGI("PAD: on-screen controls hidden (%d objects)", s_n_hidden);
-    }
-}
-
 static void save_hide(void)
 {
     FILE *f = fopen(HIDE_FILE, "wb");
     if (f) { fputc(s_hide ? '1' : '0', f); fclose(f); }
     LOGI("PAD: on-screen controls %s", s_hide ? "hidden" : "shown");
 }
+
+int ecd_pad_hud_hidden(void) { return s_hide; }
 
 static float stick(uint8_t v)
 {
@@ -394,7 +264,7 @@ void ecd_pad_frame(const SceCtrlData *c)
     float v[F_COUNT];
     uint32_t b = c->buttons, pressed = b & ~s_prev_buttons, released = ~b & s_prev_buttons;
     uint64_t now = sceKernelGetProcessTimeWide();
-    int active = 0, toggled = 0, camera = 0;
+    int active = 0, camera = 0;
     void *gl;
 
     s_frame++;
@@ -415,18 +285,16 @@ void ecd_pad_frame(const SceCtrlData *c)
     if ((b & SCE_CTRL_SELECT) && !s_select_long && now - s_select_down >= HIDE_HOLD_US) {
         s_select_long = 1;
         s_hide = !s_hide;
-        toggled = 1;
         save_hide();
     }
     if ((released & SCE_CTRL_SELECT) && !s_select_long) camera = 1;
 
     for (int i = 0; i < F_COUNT; i++) active |= v[i] != 0.0f || s_last[i] != 0.0f;
     active |= steer != 0.0f || s_last_steer != 0.0f;
-    active |= camera | toggled | ((pressed | released) & (SCE_CTRL_UP | SCE_CTRL_DOWN));
+    active |= camera | ((pressed | released) & (SCE_CTRL_UP | SCE_CTRL_DOWN));
     s_prev_buttons = b;
     if (steer == 0.0f) ecd_sensor_override_x(0, 0.0f);
     if (!bind_classes()) return;
-    update_hiding(toggled);
 
 #ifndef ECD_RELEASE
     /* Dev only: Square + Triangle held 1 s opens the Workshop (timing it
