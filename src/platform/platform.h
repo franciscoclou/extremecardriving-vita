@@ -16,6 +16,9 @@
  * nothing has, so it works before the game owns the display. */
 void ecd_vita_show_error(const char *msg);
 
+/* The shader cache is (nearly) empty: this start will take minutes. */
+int ecd_first_start(void);
+
 /* Bring up vitaGL once (960x544, shader cache, memory pools). EGL's
  * eglInitialize calls it; so does ecd_vita_show_error if nothing has. */
 void ecd_gl_init(void);

@@ -26,6 +26,8 @@ namespace ECD
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern void SetMode(int mode);
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern int SavePhoto(byte[] jpg);
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern void OpenUrl(string url);
+        // No shaders compiled yet: this start takes minutes.
+        [MethodImpl(MethodImplOptions.InternalCall)] public static extern int FirstStart();
         // Makes one compiled method jump to another (MonoMethod pointers).
         [MethodImpl(MethodImplOptions.InternalCall)] public static extern int Detour(IntPtr from, IntPtr to);
     }
@@ -64,6 +66,7 @@ namespace ECD
                 resumeAfterPhoto = false;
             }
             sinceLevel++;
+            Overlay.FirstStartNotice(level < 1 || level == 1 && sinceLevel < 10);
             if (!haveManager)
             {
                 // MySingleton creates a stray Manager if asked too early
@@ -789,6 +792,28 @@ namespace ECD
             t.transform.localPosition = new Vector3(x, y, 0f);
         }
 
+        // On the LOADING screen of the very first start. The screen stands
+        // still while shaders compile, so this has to be drawn before. A
+        // picture, because no font is loaded yet.
+        static GameObject notice; static int first = -1;
+        public static void FirstStartNotice(bool loading)
+        {
+            if (first == 0) return;
+            if (first < 0) { first = Native.FirstStart(); Native.Log("first start: " + first + ", level " + Application.loadedLevel); }
+            if (!loading)
+            {
+                first = 0;
+                if (notice != null) { Obj.Destroy(notice); notice = null; }
+                return;
+            }
+            if (first == 0 || notice != null) return;
+            Make();
+            Texture2D text = Picture("notice.png");
+            notice = Image(panel, text, new Rect(0f, 0f, 1f, 1f), 0f, 60f, text.width, text.height, new Color(0.05f, 0.05f, 0.05f, 1f), 5).gameObject;
+            cam.enabled = true;
+            Native.Log("first start notice");
+        }
+
         public static void Toast(string s)
         {
             Make();
@@ -806,7 +831,7 @@ namespace ECD
         public static void Tick()
         {
             // a camera costs time even with nothing in front of it
-            if (cam != null) cam.enabled = Page.IsOpen || toastUntil > 0f || frame != null && frame[0] != null && frame[0].gameObject.activeSelf;
+            if (cam != null) cam.enabled = Page.IsOpen || notice != null || toastUntil > 0f || frame != null && frame[0] != null && frame[0].gameObject.activeSelf;
             if (toastUntil > 0f && Time.realtimeSinceStartup > toastUntil)
             {
                 toastUntil = 0f;
@@ -815,24 +840,19 @@ namespace ECD
         }
 
         static Texture2D atlas;
-        public static Texture2D Atlas
+        public static Texture2D Atlas { get { if (atlas == null) atlas = Picture("atlas.png"); return atlas; } }
+        static Texture2D Picture(string name)
         {
-            get
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
             {
-                if (atlas == null)
-                {
-                    using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("atlas.png"))
-                    {
-                        byte[] b = new byte[(int)s.Length];
-                        int n = 0;
-                        while (n < b.Length) n += s.Read(b, n, b.Length - n);
-                        atlas = new Texture2D(4, 4, TextureFormat.RGBA32, false);
-                        atlas.LoadImage(b);
-                        atlas.wrapMode = TextureWrapMode.Clamp;
-                        Obj.DontDestroyOnLoad(atlas);
-                    }
-                }
-                return atlas;
+                byte[] b = new byte[(int)s.Length];
+                int n = 0;
+                while (n < b.Length) n += s.Read(b, n, b.Length - n);
+                Texture2D t = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+                t.LoadImage(b);
+                t.wrapMode = TextureWrapMode.Clamp;
+                Obj.DontDestroyOnLoad(t);
+                return t;
             }
         }
         public const int GITHUB = 13, PAD = 14, UNLOCK = 15, LOCK = 16;

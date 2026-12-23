@@ -8,6 +8,7 @@
 #include "game/mod.h"
 #include "android/input.h"
 #include "platform/log.h"
+#include "platform/platform.h"
 
 #include <psp2/appmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -45,6 +46,7 @@ static void n_Log(void *s)
 }
 static void n_Tap(int x, int y) { ecd_input_tap(x, y); }
 static void n_Back(void) { ecd_input_back(); }
+static int n_FirstStart(void) { return ecd_first_start(); }
 static void n_SetMode(int mode) { s_mode = mode; }
 
 /* A byte[] on 32-bit Mono: vtable, sync, bounds, max_length, then the data. */
@@ -121,6 +123,7 @@ void ecd_mod_load(void)
     M.add_internal_call("ECD.Native::SavePhoto", n_SavePhoto);
     M.add_internal_call("ECD.Native::OpenUrl", n_OpenUrl);
     M.add_internal_call("ECD.Native::Detour", n_Detour);
+    M.add_internal_call("ECD.Native::FirstStart", n_FirstStart);
     img = M.image_open_from_data((char *)ecd_mod_dll, (uint32_t)(ecd_mod_dll_end - ecd_mod_dll), 1, &status);
     if (!img || !M.assembly_load_from(img, "ecds_mod", &status)) {
         LOGW("MOD: the add-on did not load (status %d)", status);

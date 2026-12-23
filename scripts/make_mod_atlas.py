@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw mod/atlas.png: the button symbols of the CONTROLS page, the
+"""Draw mod/notice.png and mod/atlas.png: the button symbols of the CONTROLS page, the
 GitHub mark and the padlocks, 8 x 4 cells of 64 pixels. White on transparent, tinted in game.
 
     python3 -I scripts/make_mod_atlas.py
@@ -135,3 +135,13 @@ for i, im in enumerate(cells):
 rgba = Image.new("RGBA", out.size, (255, 255, 255, 0)); rgba.putalpha(out)
 rgba.save(os.path.join(ROOT, "mod/atlas.png"), optimize=True)
 print("wrote mod/atlas.png")
+
+# mod/notice.png: the LOADING screen of the very first start, 1:1 pixels
+im = Image.new("L", (1024, 256), 0)
+d = ImageDraw.Draw(im)
+for y, size, s in ((34, 40, "First start"), (104, 24, "Preparing the graphics. This can take about 3 minutes,"),
+                   (138, 24, "and the bar may stop for a while."), (196, 24, "The next starts will be much faster.")):
+    d.text((512, y), s, fill=255, font=ImageFont.truetype(FONT, size), anchor="mm")
+rgba = Image.new("RGBA", im.size, (255, 255, 255, 0)); rgba.putalpha(im)
+rgba.save(os.path.join(ROOT, "mod/notice.png"), optimize=True)
+print("wrote mod/notice.png")

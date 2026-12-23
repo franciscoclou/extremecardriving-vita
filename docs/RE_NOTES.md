@@ -881,3 +881,7 @@ takes back exactly those. ObscuredPrefs encrypts keys as base64(key XOR
   it is bought; `Tiles.Apply` hides it.
 - The second start shows the starter pack behind a door (`DoorStarterPack`)
   that only a finger could push up; Cross opens it now (`Nav.Open`).
+- `Overlay.FirstStartNotice` says so on that screen when the cache holds fewer
+  than 60 fragment shaders at boot (`ecd_first_start`). It is a picture
+  (`mod/notice.png`): LOADING is a sprite and no font is loaded yet.
+  `Application.loadedLevel` is -1 on the first frame.

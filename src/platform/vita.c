@@ -1,11 +1,13 @@
 #include "platform/platform.h"
 #include "platform/log.h"
 
+#include <psp2/io/dirent.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include <psp2/common_dialog.h>
 #include <psp2/message_dialog.h>
@@ -33,6 +35,31 @@ static int s_gl_inited;
  * and never freed when only the frame callback is set. */
 static GLboolean splash_frame(const vglSplashDetails *d) { return d->must_stop; }
 
+/* Shaders compiled by earlier starts: shader_cache/<version>/f. The menu
+ * alone needs over 60, and compiling them takes minutes. */
+static int s_first_start;
+
+int ecd_first_start(void) { return s_first_start; }
+
+static int cached_shaders(void)
+{
+    SceIoDirent d, e;
+    char path[320];
+    int n = 0;
+    SceUID top = sceIoDopen(ECD_DATA_DIR "/shader_cache"), dir;
+    if (top < 0) return 0;
+    memset(&d, 0, sizeof(d));
+    while (sceIoDread(top, &d) > 0) {
+        snprintf(path, sizeof(path), ECD_DATA_DIR "/shader_cache/%s/f", d.d_name);
+        if ((dir = sceIoDopen(path)) < 0) continue;
+        memset(&e, 0, sizeof(e));
+        while (sceIoDread(dir, &e) > 0) n++;
+        sceIoDclose(dir);
+    }
+    sceIoDclose(top);
+    return n;
+}
+
 static void gl_init_now(void)
 {
     SceKernelFreeMemorySizeInfo info;
@@ -42,6 +69,7 @@ static void gl_init_now(void)
     if (s_gl_inited) return;
     t0 = sceKernelGetProcessTimeWide();
     sceIoMkdir(ECD_DATA_DIR "/shader_cache", 0777);
+    s_first_start = cached_shaders() < 60;
     vglSetShaderCachePath(ECD_DATA_DIR "/shader_cache/");
     vglSetupRuntimeShaderCompiler(SHARK_OPT_UNSAFE, SHARK_ENABLE, SHARK_ENABLE, SHARK_ENABLE);
     memset(&info, 0, sizeof(info));
