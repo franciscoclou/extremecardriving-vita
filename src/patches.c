@@ -8,6 +8,7 @@
  */
 
 #include "patches.h"
+#include "game/cull.h"
 
 #include "android/mono_gc_vita.h"
 #include "platform/log.h"
@@ -160,6 +161,10 @@ int ecd_patch_libunity(const so_module *unity)
      * Original: ldrb r0, [r0, #0x75]. */
     failed += write_checked(unity, 0x2a4498, 0xe5d00075, 0xe3a00001 /* mov r0, #1 */,
                             "MT rendering") < 0;
+    /* libunity+0x10fff0: frustum and layer test of every renderer for
+     * every camera (game/cull.c). Original: push {r4-r11, lr}. */
+    ecd_cull_bind(unity->load_addr);
+    failed += hook_checked(unity, 0x10fff0, 0xe92d4ff0, (void *)&ecd_cull, "camera culling") < 0;
     so_flush_caches(unity);
     return failed ? -1 : 0;
 }
