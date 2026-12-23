@@ -51,10 +51,11 @@ namespace ECD
                 if (++errors > 20) { failed = true; Native.SetMode(0); Native.Log("too many errors: switched off"); }
             }
         }
-        static int errors;
+        static int errors; static bool hooked;
 
         static void Run(int buttons, int lx, int ly, bool touching)
         {
+            if (!hooked) { hooked = true; Tiles.Hook(); }
             int now = Application.loadedLevel;
             if (now != level)
             {
@@ -90,6 +91,7 @@ namespace ECD
             }
             Native.SetMode(menu ? 1 : 0);
             if (resumeAfterPhoto) PhotoResume(m);
+            KeepDistance(m, menu);
             if (!menu) { Nav.Hide(); Overlay.Tick(); return; }
             if (touching) Nav.Hide();
 
@@ -117,6 +119,25 @@ namespace ECD
             if (d != repeatDir) { repeatDir = d; repeatAt = t + 0.4f; return d; }
             if (t >= repeatAt) { repeatAt = t + 0.13f; return d; }
             return 0;
+        }
+
+        // The distance driven (it unlocks cars) is written when a level ends
+        // or when Android pauses the app. The Vita does not announce either
+        // the PS button or being closed, so write it every 10 s of driving,
+        // and when a menu opens.
+        static float keepAt; static int kept = -1; static bool wasMenu;
+        static void KeepDistance(Manager m, bool menu)
+        {
+            StatsManager st = m.stats;
+            bool opened = menu && !wasMenu;
+            wasMenu = menu;
+            if (st == null || !st.enabled) return;
+            float t = Time.realtimeSinceStartup;
+            if (kept < 0) { kept = st.metersDrove; keepAt = t + 10f; }
+            if (st.metersDrove == kept || !opened && t < keepAt) return;
+            kept = st.metersDrove; keepAt = t + 10f;
+            st.SaveDataIntoPlayerPrefs();
+            PlayerPrefs.Save();
         }
 
         static bool Up(Component c) { return c != null && c.gameObject.activeInHierarchy; }
@@ -168,12 +189,24 @@ namespace ECD
 
     internal static class Tiles
     {
+        // The game asks for a Play Store rating after EXIT, NO, and hides the
+        // RATE US tile, now CONTROLS, once that was answered.
+        public static void Hook()
+        {
+            const BindingFlags f = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            IntPtr nothing = typeof(Tiles).GetMethod("Nothing", f).MethodHandle.Value;
+            foreach (string s in new string[] { "ShowRate", "HideRemoveRateButtinIfRated" })
+                if (Native.Detour(typeof(GUIMenuLogic).GetMethod(s, f).MethodHandle.Value, nothing) != 0) Native.Log("no hook for " + s);
+        }
+        static void Nothing(GUIMenuLogic me) { }
+
         public static void Apply()
         {
             foreach (Obj o in Resources.FindObjectsOfTypeAll(typeof(GUIMenuButton)))
             {
                 GUIMenuButton b = (GUIMenuButton)o;
                 // RATE US and MORE GAMES open the Play Store
+                if (b.name == "BtRateUs") b.gameObject.SetActive(true);
                 if (b.name == "BtRateUs") Change(b, "CONTROLS", Overlay.PAD, Mod.OpenPage);
                 else if (b.function == GUIMenuButton.MenuButtonFunction.MoreGames && b.GetComponent<Collider2D>() != null)
                     Change(b, "FRANCISCOCLOU", Overlay.GITHUB, Mod.OpenGithub);
@@ -189,6 +222,9 @@ namespace ECD
                 else continue;
                 b.function = GUIGameButton.GameButtonFunction.None;
             }
+            // the text for the Facebook post
+            foreach (Obj o in Resources.FindObjectsOfTypeAll(typeof(GUIFacebookScreenshotMode)))
+                foreach (UIInput i in ((Component)o).GetComponentsInChildren(typeof(UIInput), true)) i.gameObject.SetActive(false);
             foreach (Obj o in Resources.FindObjectsOfTypeAll(typeof(CrossPromoPauseNEW)))
             {
                 CrossPromoPauseNEW p = (CrossPromoPauseNEW)o;
@@ -317,6 +353,8 @@ namespace ECD
                     float y0 = Mathf.Max(0f, Mathf.Min(p0.y, p1.y)), y1 = Mathf.Min(544f, Mathf.Max(p0.y, p1.y));
                     if (x1 - x0 < 8f || y1 - y0 < 8f) continue;
                     if (x1 - x0 > 800f && y1 - y0 > 400f) continue;           // full-screen catchers
+                    UIScrollView sv = NGUITools.FindInParents<UIScrollView>(c.gameObject);
+                    if (sv != null && sv.panel != null && Clipped(sv, c, cam)) continue;    // Scroll() brings it in
                     // the middle must really reach it: not covered, not clipped
                     if (!UICamera.Raycast(new Vector3((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, 0f)) ||
                         UICamera.hoveredObject != c.gameObject) continue;
@@ -334,6 +372,16 @@ namespace ECD
             }
             UICamera.hoveredObject = hovered;
             UICamera.lastHit = hit;
+        }
+
+        // More than a quarter of it outside its scrolling list
+        static bool Clipped(UIScrollView sv, Component c, Camera cam)
+        {
+            Vector3[] k = sv.panel.worldCorners;
+            Vector3 q0 = cam.WorldToScreenPoint(k[0]), q1 = cam.WorldToScreenPoint(k[2]);
+            Rect r = ScreenRect(c, cam);
+            float w = Mathf.Min(r.xMax, q1.x) - Mathf.Max(r.xMin, q0.x), h = Mathf.Min(r.yMax, q1.y) - Mathf.Max(r.yMin, q0.y);
+            return w < r.width * 0.75f || h < r.height * 0.75f;
         }
 
         static Item Current()
@@ -361,6 +409,8 @@ namespace ECD
                 if (b != null && b.function == GUIMenuButton.MenuButtonFunction.GameModePanel) return i;
             near:
                 float d = (i.r.center - last).sqrMagnitude;
+                // no main button: rather in a list (cars, credits) than in the title bar
+                if (!stay && NGUITools.FindInParents<UIScrollView>(i.go) == null) d += 4000000f;
                 if (d < score) { score = d; best = i; }
             }
             return best;
@@ -405,11 +455,64 @@ namespace ECD
                 float gap = horizontal ? Gap(cur.r.xMin, cur.r.xMax, i.r.xMin, i.r.xMax) : Gap(cur.r.yMin, cur.r.yMax, i.r.yMin, i.r.yMax);
                 float off = horizontal ? Gap(cur.r.yMin, cur.r.yMax, i.r.yMin, i.r.yMax) : Gap(cur.r.xMin, cur.r.xMax, i.r.xMin, i.r.xMax);
                 float mid = horizontal ? Mathf.Abs(a.y - b.y) : Mathf.Abs(a.x - b.x);
-                if (off > gap * 2f + 60f) continue;
+                if (off > gap * 2f + 60f || gap <= 0f && off > 0f) continue;   // beside it, not that way
                 float sc = gap + off * 3f + mid * 0.3f;
                 if (sc < score) { score = sc; best = i; }
             }
+            if (Scroll(cur, dir, best)) return;
             if (best != null) Select(best);
+        }
+
+        static Rect ScreenRect(Component c, Camera cam)
+        {
+            Bounds b = c is Collider ? ((Collider)c).bounds : Box2D((BoxCollider2D)c);
+            Vector3 p0 = cam.WorldToScreenPoint(b.min), p1 = cam.WorldToScreenPoint(b.max);
+            return new Rect(Mathf.Min(p0.x, p1.x), Mathf.Min(p0.y, p1.y), Mathf.Abs(p1.x - p0.x), Mathf.Abs(p1.y - p0.y));
+        }
+
+        // In a scrolling list whose next button that way is out of sight:
+        // bring it in and select it.
+        static bool Scroll(Item cur, int dir, Item best)
+        {
+            UIScrollView sv = NGUITools.FindInParents<UIScrollView>(cur.go);
+            if (sv == null || sv.panel == null) return false;
+            bool horizontal = dir == Mod.LEFT || dir == Mod.RIGHT;
+            if (horizontal ? !sv.canMoveHorizontally : !sv.canMoveVertically) return false;
+            if (best != null && NGUITools.FindInParents<UIScrollView>(best.go) == sv) return false;
+            Camera cam = NGUITools.FindCameraForLayer(cur.go.layer);
+            if (cam == null) return false;
+
+            List<Component> l = new List<Component>();
+            foreach (BoxCollider2D c in sv.GetComponentsInChildren(typeof(BoxCollider2D))) if (c.enabled) l.Add(c);
+            foreach (BoxCollider c in sv.GetComponentsInChildren(typeof(BoxCollider))) if (c.enabled) l.Add(c);
+            Component next = null; Rect at = new Rect(); float score = float.MaxValue;
+            Vector2 a = cur.r.center;
+            foreach (Component c in l)
+            {
+                if (c.gameObject == cur.go || !Clickable(c.gameObject)) continue;
+                Rect r = ScreenRect(c, cam);
+                Vector2 b = r.center;
+                float along = dir == Mod.LEFT ? a.x - b.x : dir == Mod.RIGHT ? b.x - a.x : dir == Mod.UP ? b.y - a.y : a.y - b.y;
+                float side = horizontal ? Mathf.Abs(a.y - b.y) : Mathf.Abs(a.x - b.x);
+                if (along < 6f || side > along * 2f + 60f) continue;
+                if (along + side * 3f < score) { score = along + side * 3f; next = c; at = r; }
+            }
+            if (next == null) return false;
+
+            Vector3[] k = sv.panel.worldCorners;
+            Vector3 q0 = cam.WorldToScreenPoint(k[0]), q1 = cam.WorldToScreenPoint(k[2]);
+            // so far that half of the one after it shows as well
+            float mx = at.width * 0.5f + 8f, my = at.height * 0.5f + 8f;
+            Vector2 d = Vector2.zero;
+            if (horizontal) d.x = dir == Mod.RIGHT ? Mathf.Min(0f, q1.x - mx - at.xMax) : Mathf.Max(0f, q0.x + mx - at.xMin);
+            else d.y = dir == Mod.DOWN ? Mathf.Max(0f, q0.y + my - at.yMin) : Mathf.Min(0f, q1.y - my - at.yMax);
+            sv.DisableSpring();
+            sv.MoveAbsolute(cam.ScreenToWorldPoint(new Vector3(d.x, d.y, 1f)) - cam.ScreenToWorldPoint(new Vector3(0f, 0f, 1f)));
+            sv.RestrictWithinBounds(true, sv.canMoveHorizontally, sv.canMoveVertically);
+            Item it = new Item();
+            it.go = next.gameObject; it.r = ScreenRect(next, cam);
+            Select(it);
+            return true;
         }
 
         static float Gap(float a0, float a1, float b0, float b1) { return Mathf.Max(0f, Mathf.Max(b0 - a1, a0 - b1)); }
