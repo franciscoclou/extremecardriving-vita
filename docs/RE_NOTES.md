@@ -814,6 +814,9 @@ start of the first; `this` becomes the first argument.
 - GUIMenuLogic.ShowRate (rating prompt after EXIT, NO) and
   HideRemoveRateButtinIfRated (hides that tile) are replaced by nothing.
 - Application.Quit makes nativeRender return 0; main.c then exits.
+- The present on the HUD (a reward is waiting) is GUIGameLogic
+  .btTaskCompleteHUD, shown by UpdateTasksSprites; replaced so that only the
+  pause menu's (btTaskCompletePause) appears.
 - No videos in the game; the only text field was photo mode's message.
 - sceAppMgrLaunchAppByUri needs flags 0x20000 for a web address; the system
   itself asks before closing the game.

@@ -262,8 +262,18 @@ namespace ECD
                 if (Native.Detour(typeof(GUIMenuLogic).GetMethod(s, f).MethodHandle.Value, nothing) != 0) Native.Log("no hook for " + s);
             if (Native.Detour(typeof(GUIFacebookScreenshotMode).GetMethod("SubmitScreenshot", f).MethodHandle.Value,
                               typeof(Mod).GetMethod("PhotoSubmit", f).MethodHandle.Value) != 0) Native.Log("no hook for SubmitScreenshot");
+            if (Native.Detour(typeof(GUIGameLogic).GetMethod("UpdateTasksSprites", f).MethodHandle.Value,
+                              typeof(Tiles).GetMethod("TasksSprites", f).MethodHandle.Value) != 0) Native.Log("no hook for UpdateTasksSprites");
         }
         static void Nothing(GUIMenuLogic me) { }
+
+        // The present (a reward is waiting) stays in the menus, not on the
+        // screen while driving. In place of GUIGameLogic.UpdateTasksSprites.
+        static void TasksSprites(GUIGameLogic me)
+        {
+            NGUITools.SetActive(me.btTaskCompleteHUD.gameObject, false);
+            NGUITools.SetActive(me.btTaskCompletePause.gameObject, MySingleton<Manager>.Instance.taskManager.HasCompletedTasks());
+        }
 
         public static void Apply()
         {
