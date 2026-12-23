@@ -752,6 +752,15 @@ ALooper_pollAll (which then returns ALOOPER_POLL_CALLBACK, -2). SceMotion
 reports gravity in g, face up on a table (0, 0.03, -1), which is Unity's
 convention already.
 
+Speed limit on steering: CarControl.FixedUpdate sets `m_steerAngleMax` to
+`steerMax` (45) at low speed and to asin(sidewaysPeakSlip / (forward speed *
+autoSteerLevel)) above it (autoSteerLevel is 0 with ESP off: no limit).
+CalculateSteerAngles **clips** steerMax * steerInput to that. Vita,
+2026-12-23: the limit fell to 0.30-0.39 of steerMax while accelerating, so
+the stick reached full lock a bit past 40% of its travel. game/pad.c scales
+the stick by m_steerAngleMax / steerMax (steer_range), dead centre 10%,
+dead rim 5%.
+
 HUD (GUIGameLogic): `arrows` and `steeringWheel` are GameObjects that
 ReloadSettings switches per mode; `btLights` is a component; the pedals
 and the other HUD buttons are GUIGameButton components told apart by

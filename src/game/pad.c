@@ -17,6 +17,12 @@
  * before nativeRender, only while a pad control is in use (and once more
  * when it is released), so touch keeps working.
  *
+ * The car limits its wheel angle as it goes faster (CarControl.FixedUpdate:
+ * m_steerAngleMax, asin(tyre peak slip / speed)) and clips steerMax * input
+ * to it, so at speed everything past part of the stick's travel did nothing.
+ * steer_range() scales the stick to that limit: the full travel always
+ * covers what the car can do, and the maximum turn stays the game's.
+ *
  * Mapping: left stick / D-pad left-right steer (analog on the stick),
  * R or Cross gas, L or Square brake/reverse (L1/R1 bits too: PSTV pads),
  * Triangle handbrake, Select (short press) next camera, D-pad up lights,
@@ -92,6 +98,7 @@ static void *s_next_camera, *s_switch_lights, *s_play_horn;
 static void *s_controls;                             /* Manager.controls */
 static void *s_steer;                                /* GameLogic.steer */
 static void *s_w_angle, *s_w_max, *s_w_pressed, *s_w_reset, *s_w_rotate; /* CarSteeringWheel */
+static void *s_car, *s_car_max, *s_car_limit;         /* GameLogic.carControl; CarControl.steerMax, m_steerAngleMax */
 static void *s_door_go;                              /* WorkshopDoorLogic.GoToWorkshop */
 static scene_obj s_gl = { "GameLogic", NULL, 0, 0, 0 }, s_mgr = { "Manager", NULL, 0, 0, 0 };
 static void *s_door_type;
@@ -137,7 +144,7 @@ static void *type_of(void *klass)
  * the rest switch their feature off when missing. */
 static int bind_classes(void)
 {
-    void *game, *engine, *obj_cls, *gl, *mgr, *wheel, *door;
+    void *game, *engine, *obj_cls, *gl, *mgr, *wheel, *car, *door;
 
     if (s_ready) return s_ready > 0;
     game = M.image_loaded("Assembly-CSharp");
@@ -174,6 +181,14 @@ static int bind_classes(void)
         s_w_reset = M.field_from_name(wheel, "isReset");
         s_w_rotate = M.method_from_name(wheel, "doSteeringWidgetRotation", 0);
     }
+
+    car = M.class_from_name(game, "", "CarControl");
+    if (car) {
+        s_car = M.field_from_name(gl, "carControl");
+        s_car_max = M.field_from_name(car, "steerMax");
+        s_car_limit = M.field_from_name(car, "m_steerAngleMax");
+    }
+    if (!s_car || !s_car_max || !s_car_limit) LOGW("PAD: CarControl's steering limit not found; stick not scaled to it");
 
     door = M.class_from_name(game, "", "WorkshopDoorLogic");
     s_door_go = door ? M.method_from_name(door, "GoToWorkshop", 0) : NULL;
@@ -222,6 +237,22 @@ static int control_mode(void)
     return mode;
 }
 
+/* The part of the steering input (0..1) the car does not clip at its
+ * present speed. */
+static float steer_range(void *gl)
+{
+    void *car = NULL;
+    float max = 0.0f, limit = 0.0f;
+
+    if (!s_car || !s_car_max || !s_car_limit) return 1.0f;
+    M.field_get_value(gl, s_car, &car);
+    if (!car) return 1.0f;
+    M.field_get_value(car, s_car_max, &max);
+    M.field_get_value(car, s_car_limit, &limit);
+    if (!(limit > 0.0f && limit < max)) return 1.0f;    /* also before the first FixedUpdate */
+    return limit / max;
+}
+
 /* Wheel mode: the stick turns the on-screen wheel as a finger would. */
 static void steer_wheel(void *gl, float steer)
 {
@@ -249,14 +280,18 @@ static void save_hide(void)
 
 int ecd_pad_hud_hidden(void) { return s_hide; }
 
+/* Stick axis to -1..1: a dead centre for sticks that do not rest at 128, a
+ * thin dead rim for those that do not reach the end, linear in between. */
+#define STICK_INNER 0.10f
+#define STICK_OUTER 0.95f
+
 static float stick(uint8_t v)
 {
-    float f = ((float)v - 128.0f) / 127.0f;
-    const float dead = 0.18f;
-    if (f > 1.0f) f = 1.0f;
-    if (f < -1.0f) f = -1.0f;
-    if (f > -dead && f < dead) return 0.0f;
-    return f > 0 ? (f - dead) / (1.0f - dead) : (f + dead) / (1.0f - dead);
+    float f = ((float)v - 128.0f) / 127.0f, m = f < 0 ? -f : f;
+    if (m <= STICK_INNER) return 0.0f;
+    m = (m - STICK_INNER) / (STICK_OUTER - STICK_INNER);
+    if (m > 1.0f) m = 1.0f;
+    return f < 0 ? -m : m;
 }
 
 void ecd_pad_frame(const SceCtrlData *c)
@@ -276,8 +311,8 @@ void ecd_pad_frame(const SceCtrlData *c)
     v[F_GAS] = (b & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1 | SCE_CTRL_CROSS)) ? 1.0f : 0.0f;
     v[F_BRAKES] = (b & (SCE_CTRL_LTRIGGER | SCE_CTRL_L1 | SCE_CTRL_SQUARE)) ? -1.0f : 0.0f;
     v[F_HANDBRAKE] = (b & SCE_CTRL_TRIANGLE) ? 1.0f : 0.0f;
-    v[F_LEFT] = steer < 0 ? steer : 0.0f;
-    v[F_RIGHT] = steer > 0 ? steer : 0.0f;
+    v[F_LEFT] = v[F_RIGHT] = 0.0f;
+    if (steer != 0.0f) v[steer < 0 ? F_LEFT : F_RIGHT] = steer;
 
     /* Select: a short press is the camera (on release), a long one
      * toggles the on-screen controls. */
@@ -315,6 +350,17 @@ void ecd_pad_frame(const SceCtrlData *c)
     if (!active || !(gl = find(&s_gl))) {
         if (!active) { memset(s_last, 0, sizeof(s_last)); s_last_steer = 0.0f; }
         return;
+    }
+
+    if (steer != 0.0f) {
+        float range = steer_range(gl);
+#ifndef ECD_RELEASE
+        if (s_frame % 30 == 0) LOGI("PAD: stick %d -> %.2f, car takes %.2f, steer %.2f", c->lx,
+                                    (double)steer, (double)range, (double)(steer * range));
+#endif
+        steer *= range;
+        v[F_LEFT] *= range;
+        v[F_RIGHT] *= range;
     }
 
     for (int i = 0; i < F_COUNT; i++) {
