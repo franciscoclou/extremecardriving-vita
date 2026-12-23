@@ -15,7 +15,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME  "Extreme Car Driving")
 set(VITA_TITLEID   "ECDS00001")
-set(VITA_VERSION   "00.01")
+set(VITA_VERSION   "01.00")
 
 # --- tunables --------------------------------------------------------------
 set(ECD_LOG_HOST "255.255.255.255" CACHE STRING "PC IP that receives debug logs")
@@ -127,4 +127,12 @@ vita_create_vpk(ECDS.vpk ${VITA_TITLEID} eboot.bin
   FILE ${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/bg.png      sce_sys/livearea/contents/bg.png
   FILE ${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE ${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+  FILE ${CMAKE_SOURCE_DIR}/LICENSE                licenses/LICENSE.txt
+  FILE ${CMAKE_SOURCE_DIR}/licenses/README.txt    licenses/README.txt
+  FILE ${CMAKE_SOURCE_DIR}/licenses/GPL-3.0.txt   licenses/GPL-3.0.txt
+  FILE ${CMAKE_SOURCE_DIR}/licenses/LGPL-3.0.txt  licenses/LGPL-3.0.txt
+  FILE ${CMAKE_SOURCE_DIR}/licenses/LGPL-2.1.txt  licenses/LGPL-2.1.txt
+  FILE ${CMAKE_SOURCE_DIR}/licenses/math-neon.txt licenses/math-neon.txt
+  FILE ${CMAKE_SOURCE_DIR}/third_party/bladeslinger-LICENSE licenses/bladeslinger.txt
+  FILE ${CMAKE_SOURCE_DIR}/third_party/falso_jni/LICENSE    licenses/falso_jni.txt
 )

@@ -195,7 +195,8 @@ build, because crash dumps can't be read without it.
 
 To test on a device, unzip your APK into `apk/` and run `./scripts/prepare_game.sh`.
 It fills `game_out/` using `make_game_data.py`, and the contents of that folder go
-to `ux0:data/ecds/`.
+to `ux0:data/ecds/`. `./scripts/package_release.sh v1.0` makes the files for a
+release in `release/`.
 
 The port's own C# code in `mod/` is committed already compiled. If you change it,
 run `./scripts/build_mod.sh`, which needs the unzipped APK in `apk/`, before
@@ -246,7 +247,8 @@ The port's source code is [MIT licensed](LICENSE). That covers this project only
 not *Extreme Car Driving Simulator* or anything extracted from it.
 
 The VPK also contains this code, under its own licences. The licence texts are in
-[licenses/](licenses/) and [third_party/](third_party/).
+[licenses/](licenses/) and [third_party/](third_party/), and the VPK installs a copy
+of them with the game.
 
 | Library | Licence |
 |---|---|
