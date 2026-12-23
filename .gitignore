@@ -41,6 +41,8 @@ scripts/rea.sh
 scripts/setup.sh
 scripts/vita_push.sh
 scripts/vita_ui.py
+scripts/vita_install.sh
+scripts/vita_launch.sh
 
 # --- local overrides ---
 scripts/env.local.sh
