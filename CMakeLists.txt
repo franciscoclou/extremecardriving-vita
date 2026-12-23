@@ -15,7 +15,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME  "Extreme Car Driving")
 set(VITA_TITLEID   "ECDS00001")
-set(VITA_VERSION   "01.00")
+set(VITA_VERSION   "01.01")
 
 # --- tunables --------------------------------------------------------------
 set(ECD_LOG_HOST "255.255.255.255" CACHE STRING "PC IP that receives debug logs")
