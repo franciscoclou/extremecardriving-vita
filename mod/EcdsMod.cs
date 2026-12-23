@@ -187,7 +187,12 @@ namespace ECD
         }
 
         // ---- UNLOCK ALL CARS: distance, collectables, challenges, daily
-        // reward and packs all end in the same flag per car
+        // reward and packs all end in the same flag per car. The ids of the
+        // cars it unlocked are kept, so that pressing it again takes back
+        // those and only those.
+        const string UNLOCKED = "ecdsUnlocked";       // "3.17.22"
+
+        public static bool CanRelock { get { return PlayerPrefs.GetString(UNLOCKED, "").Length > 0; } }
 
         public static bool AllUnlocked()
         {
@@ -195,26 +200,45 @@ namespace ECD
             return true;
         }
 
-        public static void UnlockAll(GameObject go)
+        public static void ToggleUnlock(GameObject go)
         {
             Manager m = MySingleton<Manager>.Instance;
-            int n = 0;
-            foreach (InfoCar i in m.carsInfoPrefabs) if (!i.isBought) { i.isBought = true; n++; }
-            PlayerPrefs.Save();
-            Native.Log("unlocked " + n + " of " + m.carsInfoPrefabs.Length + " cars");
-            Overlay.Toast("ALL CARS UNLOCKED");
-            go.SetActive(false);
             GUIMenuLogic g = m.guiMenuLogic;
-            if (g == null) return;
-            // the daily reward's car was a black shape
+            bool relock = CanRelock;
+            List<string> ids = new List<string>();
+            if (relock)
+            {
+                ids.AddRange(PlayerPrefs.GetString(UNLOCKED).Split('.'));
+                foreach (InfoCar i in m.carsInfoPrefabs) if (ids.Contains(i.id.ToString())) i.isBought = false;
+                PlayerPrefs.DeleteKey(UNLOCKED);
+            }
+            else
+            {
+                foreach (InfoCar i in m.carsInfoPrefabs) if (!i.isBought) { ids.Add(i.id.ToString()); i.isBought = true; }
+                PlayerPrefs.SetString(UNLOCKED, string.Join(".", ids.ToArray()));
+            }
+            Native.Log((relock ? "locked again: " : "unlocked: ") + string.Join(" ", ids.ToArray()));
+            // also gives back what was earned in the meantime
+            bool news = g.LookForNewUnlockedCar();
+            NGUITools.SetActive(g.spNewCarUnlocked.gameObject, news);
             foreach (Transform t in g.CarsGrid.transform) t.GetComponent<UISprite>().color = Color.white;
             g.RefreshCarsButtons();
             if (g.currentCar != null)
             {
+                InfoCar car = g.currentCar.GetComponent<InfoCar>();
+                if (!car.isBought)                    // the chosen car is locked now: back to the first one
+                {
+                    typeof(GUIMenuLogic).GetField("indexCurrentCarArrayPos", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(g, 0);
+                    SettingsManager.SetCurrentCarSelectedId(m.carsInfoPrefabs[0].id);
+                    g.PutCar();
+                    car = g.currentCar.GetComponent<InfoCar>();
+                }
                 g.currentCar.SetActive(true);
-                g.UpdateUnlocksGUI(g.currentCar.GetComponent<InfoCar>());
+                g.UpdateUnlocksGUI(car);
             }
-            NGUITools.SetActive(g.spNewCarUnlocked.gameObject, g.LookForNewUnlockedCar());
+            PlayerPrefs.Save();
+            Overlay.Toast(relock ? "CARS LOCKED AGAIN" : "ALL CARS UNLOCKED");
+            Tiles.DressUnlock(go);
         }
 
         public static void OpenPage(GameObject go) { Page.Open(); }
@@ -252,6 +276,8 @@ namespace ECD
                 b.function = GUIMenuButton.MenuButtonFunction.None;
             }
             GUIMenuLogic menu = MySingleton<Manager>.Instance.guiMenuLogic;
+            // On a new save REMOVE ADS is where our tile goes; there are no ads here.
+            if (menu != null && menu.btRemoveAds != null) menu.btRemoveAds.SetActive(false);
             if (menu != null && menu.rateButton != null) Unlock(menu);
             foreach (Obj o in Resources.FindObjectsOfTypeAll(typeof(GUIGameButton)))
             {
@@ -271,11 +297,12 @@ namespace ECD
         }
 
         // One more tile in the main menu's free place, left of RESTORE
-        // PURCHASES: a copy of CONTROLS. Gone once every car is unlocked.
+        // PURCHASES: a copy of CONTROLS. Not there if every car was
+        // unlocked by playing.
         static void Unlock(GUIMenuLogic menu)
         {
             Transform from = menu.rateButton.transform, old = from.parent.FindChild("ECDS unlock");
-            if (old != null || Mod.AllUnlocked()) return;
+            if (old != null || Mod.AllUnlocked() && !Mod.CanRelock) return;
             GameObject go = (GameObject)Obj.Instantiate(menu.rateButton);
             go.name = "ECDS unlock";
             go.transform.parent = from.parent;
@@ -284,10 +311,14 @@ namespace ECD
             if (r != null) r.SetAnchor((Transform)null);
             Vector3 at = from.position; at.y = menu.restorePurchases.transform.position.y;
             go.transform.position = at;
-            Transform icon = Find(go.transform, "ECDS icon");
-            icon.GetComponent<UITexture>().uvRect = Overlay.Cell(Overlay.UNLOCK);
-            Change(go.GetComponent<GUIMenuButton>(), "UNLOCK ALL CARS", Overlay.UNLOCK, Mod.UnlockAll);
+            DressUnlock(go);
             go.SetActive(true);
+        }
+        public static void DressUnlock(GameObject go)
+        {
+            bool undo = Mod.CanRelock;
+            Change(go.GetComponent<GUIMenuButton>(), undo ? "LOCK CARS AGAIN" : "UNLOCK ALL CARS", Overlay.UNLOCK, Mod.ToggleUnlock);
+            Find(go.transform, "ECDS icon").GetComponent<UITexture>().uvRect = Overlay.Cell(undo ? Overlay.LOCK : Overlay.UNLOCK);
         }
         static Transform Find(Transform t, string name)
         {
@@ -587,8 +618,21 @@ namespace ECD
             Item cur = Current();
             if (!shown || cur == null) { Select(cur ?? Start()); return; }
             if (cur.go.GetComponent<UIColorPicker>() != null) return;    // the stick picks
+            DoorStarterPack door = cur.go.GetComponent<DoorStarterPack>();
+            if (door != null) { Open(door); return; }
             Vector2 c = cur.r.center;
             Native.Tap((int)c.x, (int)(544f - c.y));
+        }
+
+        // The starter pack's door, on the second start of a new game, is
+        // pushed up with a finger; this is what the game does once it is
+        // high enough (OnTriggerExit2D).
+        static void Open(DoorStarterPack d)
+        {
+            typeof(DoorStarterPack).GetField("moveUp", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(d, true);
+            Obj.Destroy(d.GetComponent<BoxCollider2D>());
+            Obj.Destroy(d.GetComponent<UIDragObject>());
+            d.autoOpen.Play();
         }
 
         // The workshop's palette, while selected: the left stick moves its
@@ -791,9 +835,9 @@ namespace ECD
                 return atlas;
             }
         }
-        public const int GITHUB = 13, PAD = 14, UNLOCK = 15;
-        // cells of mod/atlas.png (scripts/make_mod_atlas.py), 8 x 2
-        public static Rect Cell(int i) { return new Rect((i % 8) / 8f, 0.5f - (i / 8) * 0.5f, 1f / 8f, 0.5f); }
+        public const int GITHUB = 13, PAD = 14, UNLOCK = 15, LOCK = 16;
+        // cells of mod/atlas.png (scripts/make_mod_atlas.py), 8 x 4
+        public static Rect Cell(int i) { return new Rect((i % 8) / 8f, 0.75f - (i / 8) * 0.25f, 1f / 8f, 0.25f); }
     }
 
     // ---- the CONTROLS page -----------------------------------------------

@@ -866,5 +866,18 @@ On the Vita: 2.2 ms a frame, 59.9 fps over the repair, same duration.
 A car is unlocked by one flag, `SettingsManager` `"keyCar" + id + "keyCarBought"`
 (`InfoCar.isBought`), whatever it asks for: distance, collectables, challenge,
 daily reward, credits or pack. `Manager.carsInfoPrefabs` lists the 26 cars, the
-first always unlocked. The main menu's UNLOCK ALL CARS tile (`Mod.UnlockAll`)
-sets it for all of them, and is not shown once they are.
+first always unlocked. The main menu's UNLOCK ALL CARS tile
+(`Mod.ToggleUnlock`) sets it for all of them and keeps the ids it changed in the
+PlayerPrefs string `ecdsUnlocked` ("6.5.18"); it then reads LOCK CARS AGAIN and
+takes back exactly those. ObscuredPrefs encrypts keys as base64(key XOR
+"e806f6"), which tells which car a line of `files/prefs` is about.
+
+### A new save (clean install, tested on the Vita 2026-12-23)
+
+- The first start compiles over 130 shaders (~0.5 s each, kept in
+  `shader_cache/`): about 2.5 minutes on LOADING, with the bar still for up to
+  30 s at a time. Later starts take the usual ~15 s.
+- REMOVE ADS (`GUIMenuLogic.btRemoveAds`) sits where our unlock tile goes until
+  it is bought; `Tiles.Apply` hides it.
+- The second start shows the starter pack behind a door (`DoorStarterPack`)
+  that only a finger could push up; Cross opens it now (`Nav.Open`).

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Draw mod/atlas.png: the button symbols of the CONTROLS page, the
-GitHub mark and the padlock, 8 x 2 cells of 64 pixels. White on transparent, tinted in game.
+GitHub mark and the padlocks, 8 x 4 cells of 64 pixels. White on transparent, tinted in game.
 
     python3 -I scripts/make_mod_atlas.py
 
@@ -118,9 +118,18 @@ def unlock():
     return im
 
 
+def lock():
+    im, d = cell()
+    d.arc(px(19, 5, 45, 35), 180, 360, fill=255, width=6 * S)
+    d.rectangle(px(19, 19, 25, 32), fill=255); d.rectangle(px(39, 19, 45, 32), fill=255)
+    d.rounded_rectangle(px(15, 30, 49, 58), radius=4 * S, fill=255)
+    d.ellipse(px(28, 38, 36, 46), fill=0); d.rectangle(px(30, 43, 34, 52), fill=0)
+    return im
+
+
 cells = [face("x"), face("o"), face("s"), face("t"), pill("L", 26), pill("R", 26), stick(), pill("SELECT", 11, 20),
-         dpad("lr"), dpad("u"), dpad("d"), pill("START", 13, 20), dpad("udlr"), github(), pad(), unlock()]
-out = Image.new("L", (512, 128), 0)
+         dpad("lr"), dpad("u"), dpad("d"), pill("START", 13, 20), dpad("udlr"), github(), pad(), unlock(), lock()]
+out = Image.new("L", (512, 256), 0)
 for i, im in enumerate(cells):
     out.paste(im.resize((64, 64), Image.LANCZOS), (64 * (i % 8), 64 * (i // 8)))
 rgba = Image.new("RGBA", out.size, (255, 255, 255, 0)); rgba.putalpha(out)
