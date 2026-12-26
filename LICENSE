@@ -23,7 +23,7 @@ SOFTWARE.
 ---
 
 This licence covers the source code of this port only. It does not cover
-Shadow Fight 2, its code or its artwork, which belong to Nekki, including the
-artwork in sce_sys/ and src/assets/ that is derived from the game and the
-screenshots in docs/shots/. Third-party libraries keep their own licences; see
-README.md.
+Extreme Car Driving Simulator, its code or its artwork, which belong to
+AxesInMotion, including any artwork in art/, mod/ and sce_sys/ that is derived
+from the game and the screenshots in docs/shots/. Third-party libraries keep
+their own licences; see README.md.
